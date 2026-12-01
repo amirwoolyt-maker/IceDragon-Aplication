@@ -74,9 +74,10 @@ ThemeData _finishGlassTheme(
       thickness: 1,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 72,
+      height: 66,
       backgroundColor: navBg,
       surfaceTintColor: Colors.transparent,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       indicatorColor: dark
           ? DarkGlassPalette.cyan.withValues(alpha: 0.18)
           : DarkGlassPalette.purple.withValues(alpha: 0.12),
@@ -100,6 +101,8 @@ ThemeData _finishGlassTheme(
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return base.textTheme.labelSmall?.copyWith(
+          fontSize: 11.5,
+          height: 1.1,
           color: selected ? scheme.onSurface : textMuted,
           fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
         );

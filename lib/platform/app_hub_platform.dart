@@ -41,11 +41,16 @@ class AppHubPlatformChannel {
     }
   }
 
-  static Future<int?> enqueueDownload(String url, {String title = ''}) async {
+  static Future<int?> enqueueDownload(
+    String url, {
+    String title = '',
+    int connections = 4,
+  }) async {
     try {
       return await _channel.invokeMethod<int>('downloadEnqueue', {
         'url': url,
         'title': title,
+        'connections': connections,
       });
     } on MissingPluginException {
       return null;
@@ -154,6 +159,50 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<String?> tgResendCode() async {
+    try {
+      return await _channel.invokeMethod<String>('tgResendCode');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return e.message;
+    }
+  }
+
+  static Future<bool> tgResetAuth() async {
+    try {
+      return await _channel.invokeMethod<bool>('tgResetAuth') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<String?> tgSetProxy({
+    required String type,
+    required String server,
+    required int port,
+    String username = '',
+    String password = '',
+    String secret = '',
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>('tgSetProxy', {
+        'type': type,
+        'server': server,
+        'port': port,
+        'username': username,
+        'password': password,
+        'secret': secret,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return e.message;
+    }
+  }
+
   static Future<String?> tgSendPassword(String password) async {
     try {
       return await _channel.invokeMethod<String>('tgSendPassword', {
@@ -176,10 +225,13 @@ class AppHubPlatformChannel {
     }
   }
 
-  static Future<List<Map<Object?, Object?>>> tgListFiles() async {
+  static Future<List<Map<Object?, Object?>>> tgListFiles({
+    String chatMode = 'bot',
+  }) async {
     try {
       return await _channel.invokeListMethod<Map<Object?, Object?>>(
             'tgListFiles',
+            {'chatMode': chatMode},
           ) ??
           const [];
     } on MissingPluginException {

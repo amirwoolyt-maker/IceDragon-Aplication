@@ -22,7 +22,7 @@ class StorageBreakdownChartCard extends StatelessWidget {
     super.key,
     required this.hub,
     this.compact = false,
-    this.showRing = false,
+    this.showRing = true,
   });
 
   final HubController hub;
@@ -101,320 +101,261 @@ class StorageBreakdownChartCard extends StatelessWidget {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: s.refresh,
+                onPressed: hub.loadingStorage
+                    ? null
+                    : () => hub.refreshStorageBreakdown(),
+                icon: hub.loadingStorage
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 19),
+              ),
               FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => StorageCleanerPage(hub: hub),
                   ),
                 ),
                 icon: const Icon(Icons.cleaning_services_rounded, size: 16),
-                label: Text(s.manageStorageAction),
+                label: Text(s.tr('Clean', 'پاکسازی')),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
 
-          if (showRing && !compact && b.totalBytes > 0) ...[
-            SizedBox(
-              height: 104,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 96,
-                    height: 96,
-                    child: CustomPaint(
-                      painter: _StorageRingPainter(
-                        breakdown: b,
-                        dark: dark,
-                      ),
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '$usedPct%',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w900,
-                                color: DarkGlassPalette.cyan,
-                              ),
-                            ),
-                            Text(
-                              s.storageUsedLabel,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                fontSize: 10,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
+          if (!b.hasMediaPermission && !compact) ...[
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                await AppHubPlatformChannel.requestMediaPermissions();
+                await hub.refreshStorageBreakdown();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      DarkGlassPalette.cyan.withValues(alpha: 0.16),
+                      DarkGlassPalette.purple.withValues(alpha: 0.16),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: DarkGlassPalette.cyan.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.perm_media_rounded,
+                      size: 16,
+                      color: DarkGlassPalette.cyan,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.tr(
+                          'Tap to grant media access for Videos, Photos & Audio sizes',
+                          'برای نمایش حجم دقیق ویدیوها، عکس‌ها و فایل‌ها دسترسی را تایید کنید',
+                        ),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: DarkGlassPalette.cyan,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _MiniStatRow(
-                          color: colorVideos,
-                          label: s.categoryVideos,
-                          bytes: b.videosBytes,
-                        ),
-                        const SizedBox(height: 3),
-                        _MiniStatRow(
-                          color: colorPhotos,
-                          label: s.categoryPhotos,
-                          bytes: b.imagesBytes,
-                        ),
-                        const SizedBox(height: 3),
-                        _MiniStatRow(
-                          color: colorApps,
-                          label: s.categoryApps,
-                          bytes: b.appsBytes,
-                        ),
-                        const SizedBox(height: 3),
-                        _MiniStatRow(
-                          color: colorDocs,
-                          label: s.categoryDocuments,
-                          bytes: b.documentsBytes,
-                        ),
-                        const SizedBox(height: 4),
-                        InkWell(
-                          onTap: () async {
-                            await AppHubPlatformChannel.requestMediaPermissions();
-                            await hub.refreshStorageBreakdown();
-                          },
-                          child: Text(
-                            s.tr(
-                              'Grant media access & refresh',
-                              'اجازه دسترسی و بروزرسانی آمار',
-                            ),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: DarkGlassPalette.cyan,
-                              decoration: TextDecoration.underline,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: DarkGlassPalette.cyan,
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 10),
           ],
 
-          // Proportional Multi-Segment Progress Bar
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              height: compact ? 12 : 16,
-              child: Row(
-                children: [
-                  if (b.videosRatio > 0.005)
-                    Expanded(
-                      flex: (b.videosBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorVideos),
-                    ),
-                  if (b.imagesRatio > 0.005)
-                    Expanded(
-                      flex: (b.imagesBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorPhotos),
-                    ),
-                  if (b.appsRatio > 0.005)
-                    Expanded(
-                      flex: (b.appsBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorApps),
-                    ),
-                  if (b.documentsRatio > 0.005)
-                    Expanded(
-                      flex: (b.documentsBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorDocs),
-                    ),
-                  if (b.audioRatio > 0.005)
-                    Expanded(
-                      flex: (b.audioBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorAudio),
-                    ),
-                  if (b.otherRatio > 0.005)
-                    Expanded(
-                      flex: (b.otherBytes * 1000 ~/ total).clamp(1, 1000),
-                      child: Container(color: colorOther),
-                    ),
-                  Expanded(
-                    flex: (b.freeBytes * 1000 ~/ total).clamp(1, 1000),
-                    child: Container(
-                      color: dark
-                          ? Colors.white.withValues(alpha: 0.12)
-                          : Colors.black.withValues(alpha: 0.08),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (!compact && b.totalBytes > 0) ...[
-            const SizedBox(height: 14),
-            // Categories Breakdown Legend & Quick Navigation Grid
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+          if (showRing && !compact && b.totalBytes > 0) ...[
+            Row(
               children: [
-                _LegendChip(
-                  color: colorVideos,
-                  label: s.categoryVideos,
-                  bytes: b.videosBytes,
-                  count: b.videosCount,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageCleanerPage(
-                        hub: hub,
-                        initialCategory: StorageViewCategory.videos,
+                SizedBox(
+                  width: 112,
+                  height: 110,
+                  child: CustomPaint(
+                    painter: _StorageRingPainter(
+                      breakdown: b,
+                      dark: dark,
+                    ),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$usedPct%',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              color: DarkGlassPalette.cyan,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            s.storageUsedLabel,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                _LegendChip(
-                  color: colorPhotos,
-                  label: s.categoryPhotos,
-                  bytes: b.imagesBytes,
-                  count: b.imagesCount,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageCleanerPage(
-                        hub: hub,
-                        initialCategory: StorageViewCategory.photos,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _MiniStatRow(
+                        color: colorVideos,
+                        label: s.categoryVideos,
+                        bytes: b.videosBytes,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => StorageCleanerPage(
+                              hub: hub,
+                              initialCategory: StorageViewCategory.videos,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                _LegendChip(
-                  color: colorDocs,
-                  label: s.categoryDocuments,
-                  bytes: b.documentsBytes,
-                  count: b.documentsCount,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageCleanerPage(
-                        hub: hub,
-                        initialCategory: StorageViewCategory.documents,
+                      _MiniStatRow(
+                        color: colorPhotos,
+                        label: s.categoryPhotos,
+                        bytes: b.imagesBytes,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => StorageCleanerPage(
+                              hub: hub,
+                              initialCategory: StorageViewCategory.photos,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                _LegendChip(
-                  color: colorApps,
-                  label: s.categoryApps,
-                  bytes: b.appsBytes,
-                  count: hub.installedApps.length,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageCleanerPage(
-                        hub: hub,
-                        initialCategory: StorageViewCategory.large,
+                      _MiniStatRow(
+                        color: colorDocs,
+                        label: s.categoryDocuments,
+                        bytes: b.documentsBytes,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => StorageCleanerPage(
+                              hub: hub,
+                              initialCategory: StorageViewCategory.documents,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                _LegendChip(
-                  color: colorAudio,
-                  label: s.categoryAudio,
-                  bytes: b.audioBytes,
-                  count: b.audioCount,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageCleanerPage(
-                        hub: hub,
-                        initialCategory: StorageViewCategory.audio,
+                      _MiniStatRow(
+                        color: colorApps,
+                        label: s.categoryApps,
+                        bytes: b.appsBytes,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => StorageCleanerPage(
+                              hub: hub,
+                              initialCategory: StorageViewCategory.large,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      _MiniStatRow(
+                        color: colorAudio,
+                        label: s.categoryAudio,
+                        bytes: b.audioBytes,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => StorageCleanerPage(
+                              hub: hub,
+                              initialCategory: StorageViewCategory.audio,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                _LegendChip(
-                  color: colorOther,
-                  label: s.categoryOther,
-                  bytes: b.otherBytes,
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+          ] else ...[
+            // Proportional Multi-Segment Progress Bar (compact or fallback)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                height: compact ? 12 : 14,
+                child: Row(
+                  children: [
+                    if (b.videosRatio > 0.005)
+                      Expanded(
+                        flex: (b.videosBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorVideos),
+                      ),
+                    if (b.imagesRatio > 0.005)
+                      Expanded(
+                        flex: (b.imagesBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorPhotos),
+                      ),
+                    if (b.appsRatio > 0.005)
+                      Expanded(
+                        flex: (b.appsBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorApps),
+                      ),
+                    if (b.documentsRatio > 0.005)
+                      Expanded(
+                        flex: (b.documentsBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorDocs),
+                      ),
+                    if (b.audioRatio > 0.005)
+                      Expanded(
+                        flex: (b.audioBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorAudio),
+                      ),
+                    if (b.otherRatio > 0.005)
+                      Expanded(
+                        flex: (b.otherBytes * 1000 ~/ total).clamp(1, 1000),
+                        child: Container(color: colorOther),
+                      ),
+                    Expanded(
+                      flex: (b.freeBytes * 1000 ~/ total).clamp(1, 1000),
+                      child: Container(
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.12)
+                            : Colors.black.withValues(alpha: 0.08),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ],
       ),
     );
-  }
-}
-
-class _LegendChip extends StatelessWidget {
-  const _LegendChip({
-    required this.color,
-    required this.label,
-    required this.bytes,
-    this.count,
-    this.onTap,
-  });
-
-  final Color color;
-  final String label;
-  final int bytes;
-  final int? count;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-
-    final content = InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: dark ? 0.12 : 0.08),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.28)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              bytes > 0 ? formatStorageBytes(bytes) : '-',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: color,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            if (count != null && count! > 0) ...[
-              const SizedBox(width: 4),
-              Text(
-                '($count)',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-
-    return content;
   }
 }
 
@@ -1260,39 +1201,48 @@ class _MiniStatRow extends StatelessWidget {
     required this.color,
     required this.label,
     required this.bytes,
+    this.onTap,
   });
 
   final Color color;
   final String label;
   final int bytes;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2.5, horizontal: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall,
+              ),
+            ),
+            Text(
+              bytes > 0 ? formatStorageBytes(bytes) : '0 B',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall,
-          ),
-        ),
-        Text(
-          bytes > 0 ? formatStorageBytes(bytes) : '0 B',
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1303,20 +1253,66 @@ class _StorageRingPainter extends CustomPainter {
   final StorageBreakdown breakdown;
   final bool dark;
 
+  Color _darken(Color c, [double factor = 0.45]) => Color.fromARGB(
+    (c.a * 255).round(),
+    (c.r * 255 * factor).round().clamp(0, 255),
+    (c.g * 255 * factor).round().clamp(0, 255),
+    (c.b * 255 * factor).round().clamp(0, 255),
+  );
+
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2 - 10;
-    const strokeWidth = 14.0;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final center = Offset(size.width / 2, (size.height / 2) - 3);
+    final radius = math.min(size.width, size.height) / 2 - 12;
+    const strokeWidth = 17.0;
+    const depthOffset = 6.5;
 
-    final bgPaint = Paint()
+    final frontRect = Rect.fromCircle(center: center, radius: radius);
+    final depthRect = Rect.fromCircle(
+      center: center.translate(0, depthOffset),
+      radius: radius,
+    );
+
+    // Subtle neon ambient halo
+    final haloPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          DarkGlassPalette.cyan.withValues(alpha: dark ? 0.16 : 0.10),
+          Colors.transparent,
+        ],
+      ).createShader(Rect.fromCircle(center: center, radius: radius + 16));
+    canvas.drawCircle(center, radius + 14, haloPaint);
+
+    // Inner medallion disk
+    final medallionPaint = Paint()
       ..color = dark
-          ? Colors.white.withValues(alpha: 0.10)
-          : Colors.black.withValues(alpha: 0.08)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth;
-    canvas.drawCircle(center, radius, bgPaint);
+          ? const Color(0xFF0A1128)
+          : Colors.white.withValues(alpha: 0.9);
+    canvas.drawCircle(center, radius - strokeWidth / 2 - 2, medallionPaint);
+
+    // Base 3D rim track
+    canvas.drawArc(
+      depthRect,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = dark
+            ? Colors.black.withValues(alpha: 0.55)
+            : Colors.black.withValues(alpha: 0.15)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = dark
+            ? Colors.white.withValues(alpha: 0.10)
+            : Colors.black.withValues(alpha: 0.08)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
 
     final total = breakdown.totalBytes > 0 ? breakdown.totalBytes.toDouble() : 1.0;
     final segments = <(int, Color)>[
@@ -1328,18 +1324,92 @@ class _StorageRingPainter extends CustomPainter {
       (breakdown.otherBytes, StorageBreakdownChartCard.colorOther),
     ];
 
+    const gap = 0.035;
+
+    // Pass 1: 3D extruded cylindrical base shadow for every segment
+    var angle3d = -math.pi / 2;
+    for (final (bytes, color) in segments) {
+      if (bytes <= 0) continue;
+      final rawSweep = (bytes / total) * (2 * math.pi);
+      if (rawSweep < 0.02) {
+        angle3d += rawSweep;
+        continue;
+      }
+      final sweep = math.max(0.02, rawSweep - gap);
+      canvas.drawArc(
+        depthRect,
+        angle3d,
+        sweep,
+        false,
+        Paint()
+          ..color = _darken(color, 0.42)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..strokeCap = StrokeCap.round,
+      );
+      angle3d += rawSweep;
+    }
+
+    // Pass 2: Crisp illuminated 3D top face + specular bevel highlight
     var startAngle = -math.pi / 2;
     for (final (bytes, color) in segments) {
       if (bytes <= 0) continue;
-      final sweep = (bytes / total) * (2 * math.pi);
-      if (sweep < 0.01) continue;
-      final paint = Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..strokeCap = StrokeCap.butt;
-      canvas.drawArc(rect, startAngle, sweep, false, paint);
-      startAngle += sweep;
+      final rawSweep = (bytes / total) * (2 * math.pi);
+      if (rawSweep < 0.02) {
+        startAngle += rawSweep;
+        continue;
+      }
+      final sweep = math.max(0.02, rawSweep - gap);
+
+      // Soft segment glow
+      canvas.drawArc(
+        frontRect,
+        startAngle,
+        sweep,
+        false,
+        Paint()
+          ..color = color.withValues(alpha: 0.25)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth + 4
+          ..strokeCap = StrokeCap.round
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+
+      // Main metallic gradient segment
+      canvas.drawArc(
+        frontRect,
+        startAngle,
+        sweep,
+        false,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(color, Colors.white, 0.22)!,
+              color,
+              _darken(color, 0.72),
+            ],
+          ).createShader(frontRect)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..strokeCap = StrokeCap.round,
+      );
+
+      // Top inner specular highlight stroke for glass/3D bevel feel
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius + 2.5),
+        startAngle,
+        sweep,
+        false,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.26)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeCap = StrokeCap.round,
+      );
+
+      startAngle += rawSweep;
     }
   }
 

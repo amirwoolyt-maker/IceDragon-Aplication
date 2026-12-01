@@ -238,11 +238,18 @@ class _AppProfilePageState extends State<AppProfilePage> {
             ),
           ],
         ),
-        body: ListenableBuilder(
-        listenable: widget.hub,
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-          children: [
+        body: SafeArea(
+          top: false,
+          child: ListenableBuilder(
+            listenable: widget.hub,
+            builder: (context, _) => ListView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                12,
+                16,
+                32 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
             // Header card
             GlassCard(
               dark: dark,
@@ -255,6 +262,9 @@ class _AppProfilePageState extends State<AppProfilePage> {
                       AppIconBadge(
                         iconFuture: installed != null
                             ? widget.hub.iconFor(installed.package)
+                            : null,
+                        initialBytes: installed != null
+                            ? widget.hub.cachedIconBytes(installed.package)
                             : null,
                         iconUrl: _unified.iconUrl,
                         size: 64,
@@ -332,6 +342,24 @@ class _AppProfilePageState extends State<AppProfilePage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (_unified.listings.isNotEmpty)
+                        FilledButton.icon(
+                          onPressed: () =>
+                              _openStorePicker(context, s, _unified),
+                          icon: Icon(
+                            hasUpdate
+                                ? Icons.system_update_rounded
+                                : Icons.download_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            installed != null
+                                ? (hasUpdate
+                                      ? s.update
+                                      : s.tr('Open in Store', 'نمایش در فروشگاه'))
+                                : s.tr('Download from Store', 'دانلود از فروشگاه'),
+                          ),
+                        ),
                       if (installed != null && installed.launcher)
                         FilledButton.icon(
                           onPressed: () =>
@@ -514,38 +542,24 @@ class _AppProfilePageState extends State<AppProfilePage> {
             if (_unified.listings.isEmpty && !_loadingStore)
               GlassCard(
                 dark: dark,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                child: Row(
                   children: [
-                    for (final store in [
-                      StoreId.googlePlay,
-                      StoreId.bazaar,
-                      StoreId.myket,
-                    ])
-                      OutlinedButton(
-                        onPressed: () => widget.hub.platform.openStore(
-                          widget.packageName,
-                          store.key,
-                          fallbackUrl: switch (store) {
-                            StoreId.googlePlay =>
-                              'https://play.google.com/store/apps/details?id=${Uri.encodeComponent(widget.packageName)}',
-                            StoreId.bazaar =>
-                              'https://cafebazaar.ir/app/${Uri.encodeComponent(widget.packageName)}',
-                            StoreId.myket =>
-                              'https://myket.ir/app/${Uri.encodeComponent(widget.packageName)}',
-                            StoreId.appStore =>
-                              'https://apps.apple.com/app/id${Uri.encodeComponent(widget.packageName)}',
-                            StoreId.fdroid =>
-                              'https://f-droid.org/packages/${Uri.encodeComponent(widget.packageName)}/',
-                            StoreId.apkpure =>
-                              'https://apkpure.com/search?q=${Uri.encodeComponent(widget.packageName)}',
-                            StoreId.apkmirror =>
-                              'https://www.apkmirror.com/?post_type=app_release&searchtype=app&s=${Uri.encodeComponent(widget.packageName)}',
-                          },
+                    Icon(
+                      Icons.store_mall_directory_outlined,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        s.tr(
+                          'Not currently listed on connected stores.',
+                          'این برنامه در فروشگاه‌های متصل یافت نشد.',
                         ),
-                        child: Text(store.label(fa: s.isFa)),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
+                    ),
                   ],
                 ),
               )
@@ -796,7 +810,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
               _SectionHeading(title: s.similarApps),
               const SizedBox(height: 8),
               SizedBox(
-                height: 132,
+                height: 174,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: _similarResolved.length,
@@ -804,7 +818,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
                   itemBuilder: (_, i) {
                     final sim = _similarResolved[i];
                     return SizedBox(
-                      width: 112,
+                      width: 138,
                       child: GlassCard(
                         dark: dark,
                         padding: const EdgeInsets.all(10),
@@ -818,19 +832,52 @@ class _AppProfilePageState extends State<AppProfilePage> {
                           ),
                         ),
                         child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            AppIconBadge(iconUrl: sim.iconUrl, size: 46),
-                            const SizedBox(height: 8),
-                            Text(
-                              sim.displayTitle,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
+                            Column(
+                              children: [
+                                AppIconBadge(iconUrl: sim.iconUrl, size: 46),
+                                const SizedBox(height: 6),
+                                Text(
+                                  sim.displayTitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
                             ),
+                            if (sim.listings.isNotEmpty)
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.tonalIcon(
+                                  style: FilledButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 6,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                  onPressed: () =>
+                                      _openStorePicker(context, s, sim),
+                                  icon: const Icon(
+                                    Icons.download_rounded,
+                                    size: 14,
+                                  ),
+                                  label: Text(
+                                    sim.listings.length == 1
+                                        ? sim.listings.values.first.store.label(
+                                            fa: s.isFa,
+                                          )
+                                        : s.tr('Download', 'دانلود'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -838,11 +885,118 @@ class _AppProfilePageState extends State<AppProfilePage> {
                   },
                 ),
               ),
+              const SizedBox(height: 16),
             ],
           ],
         ),
       ),
       ),
+      ),
+    );
+  }
+
+  void _openStorePicker(
+    BuildContext context,
+    HubStrings s,
+    UnifiedAppResult app,
+  ) {
+    final listings = app.listings.values.toList();
+    if (listings.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            s.tr(
+              'No store listing found for this app.',
+              'این برنامه در فروشگاه‌های پشتیبانی‌شده پیدا نشد.',
+            ),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    if (listings.length == 1) {
+      final only = listings.first;
+      widget.hub.platform.openStore(
+        app.packageName,
+        only.store.key,
+        fallbackUrl: only.storeUrl,
+      );
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  s.tr(
+                    'Choose store for ${app.displayTitle}',
+                    'انتخاب فروشگاه برای ${app.displayTitle}',
+                  ),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  s.tr(
+                    'Only stores where this app is available are listed below.',
+                    'فقط فروشگاه‌هایی که این برنامه در آن‌ها موجود است نمایش داده می‌شوند.',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final l in listings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      tileColor: theme.colorScheme.surfaceContainerHighest
+                          .withValues(alpha: 0.45),
+                      leading: StoreChip(
+                        store: l.store,
+                        fa: s.isFa,
+                        compact: true,
+                      ),
+                      title: Text(
+                        l.versionName.isNotEmpty
+                            ? '${s.version} ${l.versionName}'
+                            : l.store.label(fa: s.isFa),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (l.sizeLabel.isNotEmpty) l.sizeLabel,
+                          if (l.isPriceKnown) (l.isFree ? s.free : l.priceLabel),
+                        ].join(' · '),
+                      ),
+                      trailing: const Icon(Icons.open_in_new_rounded, size: 19),
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        widget.hub.platform.openStore(
+                          app.packageName,
+                          l.store.key,
+                          fallbackUrl: l.storeUrl,
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

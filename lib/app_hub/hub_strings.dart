@@ -21,7 +21,7 @@ class HubStrings {
   // Navigation tabs
   String get navApps => tr('Apps', 'برنامه‌ها');
   String get navStores => tr('Stores', 'فروشگاه‌ها');
-  String get navAssistant => tr('Assistant & Storage', 'دستیار و حافظه');
+  String get navAssistant => tr('Assistant', 'دستیار گوشی');
   String get navDownloads => tr('Downloads', 'دانلودها');
 
   // Common actions
@@ -153,8 +153,8 @@ class HubStrings {
   // Downloads
   String get downloadsTitle => tr('Download Manager', 'مدیریت دانلود');
   String get downloadsSubtitle => tr(
-    'Reliable background downloads, saved in Downloads/IceDragonHub',
-    'دانلود پس‌زمینهٔ پایدار در پوشهٔ Downloads/IceDragonHub',
+    'Reliable background downloads, saved in Downloads/Omnix',
+    'دانلود پس‌زمینهٔ پرسرعت در پوشهٔ Downloads/Omnix',
   );
   String get downloadUrlLabel => tr('Download link', 'لینک دانلود');
   String get downloadUrlHint => tr(
@@ -169,8 +169,8 @@ class HubStrings {
   String get downloadEmpty =>
       tr('Your download queue is empty', 'صف دانلود خالی است');
   String get downloadEmptyHint => tr(
-    'Paste a link or share one from another app to get started.',
-    'لینک را وارد کنید یا از برنامه‌ای دیگر با IceDragon به‌اشتراک بگذارید.',
+    'Paste a link or share one from another app into Omnix to get started.',
+    'لینک را وارد کنید یا از برنامه‌ای دیگر با Omnix به‌اشتراک بگذارید.',
   );
   String get downloadQueue => tr('Queue & history', 'صف و تاریخچه');
   String get downloadActive => tr('Active', 'درحال انجام');
@@ -388,7 +388,7 @@ class HubStrings {
 
   // Settings section
   String get appHubSettingsTitle =>
-      tr('App Manager & Smart Hub', 'مدیریت برنامه و فروشگاه‌ها');
+      tr('Omnix Settings', 'تنظیمات Omnix');
   String get boostBeforeLaunchLabel => tr(
     'Speed Boost when launching apps',
     'اجرای اسپید بوست هنگام باز کردن برنامه‌ها',
@@ -408,8 +408,8 @@ class HubStrings {
     'انتخاب مسیر ذخیره فایل‌ها و برنامه‌های دانلودی (پیشنهادی برنامه، پوشه دانلودها یا دلخواه)',
   );
   String get downloadLocationRecommended => tr(
-    'Recommended (Downloads/IceDragonHub)',
-    'پیشنهادی برنامه (Downloads/IceDragonHub)',
+    'Recommended (Downloads/Omnix)',
+    'پیشنهادی برنامه (Downloads/Omnix)',
   );
   String get downloadLocationPublic =>
       tr('Public Downloads folder', 'پوشه عمومی دانلودهای سیستم');
@@ -442,7 +442,7 @@ class HubStrings {
     '$removed از $total برنامه حذف شد',
   );
   String get importCollectionInvalid => tr(
-    'Invalid or corrupted collection code. Paste a valid IceDragon code or JSON.',
+    'Invalid or corrupted collection code. Paste a valid Omnix code or JSON.',
     'کد یا متن مجموعه نامعتبر است. لطفاً یک کد یا JSON معتبر وارد کنید.',
   );
   String get aiNoMatches => tr(

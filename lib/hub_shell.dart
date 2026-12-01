@@ -11,7 +11,7 @@ import 'hub_settings.dart';
 import 'platform/app_hub_platform.dart';
 import 'theme/hub_theme.dart';
 
-/// Top-level 4-tab navigation shell for standalone IceDragon App Hub.
+/// Top-level 4-tab navigation shell for Omnix.
 class HubShell extends StatefulWidget {
   const HubShell({super.key, required this.hub, required this.settings});
 
@@ -24,7 +24,6 @@ class HubShell extends StatefulWidget {
 
 class _HubShellState extends State<HubShell> {
   int _tab = 0;
-  bool _showDownloads = false;
   String? _sharedText;
 
   @override
@@ -40,8 +39,7 @@ class _HubShellState extends State<HubShell> {
   void _receiveSharedText(String text) {
     if (!mounted || text.trim().isEmpty) return;
     setState(() {
-      _tab = 4;
-      _showDownloads = false;
+      _tab = 3;
       _sharedText = text;
     });
   }
@@ -50,22 +48,24 @@ class _HubShellState extends State<HubShell> {
     if (mounted) setState(() => _sharedText = null);
   }
 
-  void _openDownloads() {
-    if (mounted) {
-      setState(() {
-        _tab = 4;
-        _showDownloads = false;
-      });
-    }
-  }
-
-  void _closeDownloads() {
-    if (mounted) {
-      setState(() {
-        _tab = 0;
-        _showDownloads = false;
-      });
-    }
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) {
+          final s = HubStrings.of(ctx);
+          return IceDragonBackdrop(
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              appBar: AppBar(title: Text(s.navSettings)),
+              body: HubSettingsPage(
+                hub: widget.hub,
+                settings: widget.settings,
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -80,41 +80,21 @@ class _HubShellState extends State<HubShell> {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final page = switch (_tab) {
-      0 => AppsManagerPage(hub: widget.hub),
-      1 => StoreHubPage(hub: widget.hub),
-      2 => AssistantHubPage(hub: widget.hub),
-      4 => DownloadManagerPage(
+      0 => AppsManagerPage(hub: widget.hub, onOpenSettings: _openSettings),
+      1 => StoreHubPage(hub: widget.hub, onOpenSettings: _openSettings),
+      2 => AssistantHubPage(hub: widget.hub, onOpenSettings: _openSettings),
+      _ => DownloadManagerPage(
         sharedText: _sharedText,
         onSharedTextConsumed: _clearSharedText,
-        onClose: _closeDownloads,
-      ),
-      _ => IceDragonBackdrop(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: Text(s.appHubSettingsTitle),
-            actions: [
-              IconButton(
-                tooltip: s.navDownloads,
-                onPressed: _openDownloads,
-                icon: const Icon(Icons.download_rounded),
-              ),
-            ],
-          ),
-          body: HubSettingsPage(hub: widget.hub, settings: widget.settings),
-        ),
+        onOpenSettings: _openSettings,
       ),
     };
 
     return PopScope(
-      canPop: _tab == 0 && !_showDownloads,
+      canPop: _tab == 0,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          if (_showDownloads) {
-            _closeDownloads();
-          } else {
-            setState(() => _tab = 0);
-          }
+        if (!didPop && _tab != 0) {
+          setState(() => _tab = 0);
         }
       },
       child: Scaffold(
@@ -140,44 +120,34 @@ class _HubShellState extends State<HubShell> {
               ),
             ],
           ),
-          child: _showDownloads
-              ? null
-              : NavigationBar(
-                  backgroundColor: Colors.transparent,
-                  elevation: 0,
-                  selectedIndex: _tab,
-                  onDestinationSelected: (i) => setState(() {
-                    _tab = i;
-                    _showDownloads = false;
-                  }),
-                  destinations: [
-                    NavigationDestination(
-                      icon: const Icon(Icons.apps_outlined),
-                      selectedIcon: const Icon(Icons.apps_rounded),
-                      label: s.navApps,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.travel_explore_outlined),
-                      selectedIcon: const Icon(Icons.travel_explore_rounded),
-                      label: s.navStores,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.auto_awesome_outlined),
-                      selectedIcon: const Icon(Icons.auto_awesome_rounded),
-                      label: s.navAssistant,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.settings_outlined),
-                      selectedIcon: const Icon(Icons.settings_rounded),
-                      label: s.navSettings,
-                    ),
-                    NavigationDestination(
-                      icon: const Icon(Icons.download_outlined),
-                      selectedIcon: const Icon(Icons.download_rounded),
-                      label: s.navDownloads,
-                    ),
-                  ],
-                ),
+          child: NavigationBar(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            selectedIndex: _tab.clamp(0, 3),
+            onDestinationSelected: (i) => setState(() => _tab = i),
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.apps_outlined),
+                selectedIcon: const Icon(Icons.apps_rounded),
+                label: s.navApps,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.travel_explore_outlined),
+                selectedIcon: const Icon(Icons.travel_explore_rounded),
+                label: s.navStores,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.auto_awesome_outlined),
+                selectedIcon: const Icon(Icons.auto_awesome_rounded),
+                label: s.navAssistant,
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.download_outlined),
+                selectedIcon: const Icon(Icons.download_rounded),
+                label: s.navDownloads,
+              ),
+            ],
+          ),
         ),
       ),
     );

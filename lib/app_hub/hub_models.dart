@@ -57,8 +57,8 @@ enum AppSortMode {
 enum DownloadLocationType {
   recommended(
     'recommended',
-    'App Recommended (Downloads/IceDragonHub)',
-    'پیشنهادی برنامه (Downloads/IceDragonHub)',
+    'App Recommended (Downloads/Omnix)',
+    'پیشنهادی برنامه (Downloads/Omnix)',
   ),
   publicDownloads(
     'publicDownloads',
@@ -1604,6 +1604,7 @@ class StorageBreakdown {
     this.documentsCount = 0,
     this.appsBytes = 0,
     this.otherBytes = 0,
+    this.hasMediaPermission = true,
   });
 
   final int totalBytes;
@@ -1618,6 +1619,7 @@ class StorageBreakdown {
   final int documentsCount;
   final int appsBytes;
   final int otherBytes;
+  final bool hasMediaPermission;
 
   int get usedBytes => (totalBytes - freeBytes).clamp(0, totalBytes);
 
@@ -1658,6 +1660,7 @@ class StorageBreakdown {
       documentsCount: toI(map['documentsCount']),
       appsBytes: toI(map['appsBytes']),
       otherBytes: toI(map['otherBytes']),
+      hasMediaPermission: map['hasMediaPermission'] != false,
     );
   }
 }

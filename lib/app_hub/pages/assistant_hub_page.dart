@@ -9,17 +9,21 @@ import 'app_profile_page.dart';
 import 'hub_widgets.dart';
 import 'storage_cleaner_page.dart';
 
-enum _AssistantSubTab { doctor, updates, collections, ai }
+enum _AssistantSubTab { doctor, updates, collections }
 
 /// Assistant Hub containing:
-/// 1) Phone Management Assistant (#12 & Duplicate Finder #16)
-/// 2) Central Update Center (#15)
-/// 3) Personal App Collections (#14)
-/// 4) App Intelligence AI (#16)
+/// 1) Phone Management Assistant & 3D Storage Breakdown
+/// 2) Central Update Center
+/// 3) Personal App Collections
 class AssistantHubPage extends StatefulWidget {
-  const AssistantHubPage({super.key, required this.hub});
+  const AssistantHubPage({
+    super.key,
+    required this.hub,
+    this.onOpenSettings,
+  });
 
   final HubController hub;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<AssistantHubPage> createState() => _AssistantHubPageState();
@@ -27,7 +31,6 @@ class AssistantHubPage extends StatefulWidget {
 
 class _AssistantHubPageState extends State<AssistantHubPage> {
   _AssistantSubTab _subTab = _AssistantSubTab.doctor;
-  final _aiCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -53,15 +56,8 @@ class _AssistantHubPageState extends State<AssistantHubPage> {
   }
 
   @override
-  void dispose() {
-    _aiCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final s = HubStrings.of(context);
-    final theme = Theme.of(context);
 
     return ListenableBuilder(
       listenable: widget.hub,
@@ -70,13 +66,23 @@ class _AssistantHubPageState extends State<AssistantHubPage> {
         return IceDragonBackdrop(
           child: Scaffold(
             backgroundColor: Colors.transparent,
-            appBar: AppBar(title: Text(s.navAssistant)),
+            appBar: AppBar(
+              title: Text(s.navAssistant),
+              actions: [
+                if (widget.onOpenSettings != null)
+                  IconButton(
+                    tooltip: s.navSettings,
+                    onPressed: widget.onOpenSettings,
+                    icon: const Icon(Icons.settings_outlined),
+                  ),
+              ],
+            ),
             body: Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: double.infinity,
                     child: SegmentedButton<_AssistantSubTab>(
                       showSelectedIcon: false,
                       segments: [
@@ -96,10 +102,6 @@ class _AssistantHubPageState extends State<AssistantHubPage> {
                           value: _AssistantSubTab.collections,
                           label: Text(s.collectionsTab),
                         ),
-                        ButtonSegment(
-                          value: _AssistantSubTab.ai,
-                          label: Text(s.aiTab),
-                        ),
                       ],
                       selected: {_subTab},
                       onSelectionChanged: (v) =>
@@ -113,12 +115,6 @@ class _AssistantHubPageState extends State<AssistantHubPage> {
                     _AssistantSubTab.updates => _UpdatesView(hub: hub, s: s),
                     _AssistantSubTab.collections =>
                       _CollectionsView(hub: hub, s: s),
-                    _AssistantSubTab.ai => _AiView(
-                      hub: hub,
-                      s: s,
-                      controller: _aiCtrl,
-                      theme: theme,
-                    ),
                   },
                 ),
               ],
@@ -144,7 +140,12 @@ class _DoctorView extends StatelessWidget {
     final report = hub.assistantReport;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+      padding: EdgeInsets.fromLTRB(
+        14,
+        4,
+        14,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         GlassCard(
           dark: dark,
@@ -321,6 +322,7 @@ class _DoctorView extends StatelessWidget {
                   children: [
                     AppIconBadge(
                       iconFuture: hub.iconFor(app.package),
+                      initialBytes: hub.cachedIconBytes(app.package),
                       size: 40,
                     ),
                     const SizedBox(width: 10),
@@ -451,6 +453,7 @@ class _DoctorView extends StatelessWidget {
                   children: [
                     AppIconBadge(
                       iconFuture: hub.iconFor(item.app.package),
+                      initialBytes: hub.cachedIconBytes(item.app.package),
                       size: 40,
                     ),
                     const SizedBox(width: 10),
@@ -581,7 +584,12 @@ class _UpdatesView extends StatelessWidget {
     final updates = hub.availableUpdates;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         GlassCard(
           dark: dark,
@@ -653,6 +661,7 @@ class _UpdatesView extends StatelessWidget {
                 children: [
                   AppIconBadge(
                     iconFuture: hub.iconFor(u.app.package),
+                    initialBytes: hub.cachedIconBytes(u.app.package),
                     size: 46,
                     hasUpdate: true,
                     updateTooltip: s.updateAvailableBadge,
@@ -776,6 +785,9 @@ class _CollectionsView extends StatelessWidget {
                               iconFuture: installed != null
                                   ? hub.iconFor(installed.package)
                                   : null,
+                              initialBytes: installed != null
+                                  ? hub.cachedIconBytes(installed.package)
+                                  : null,
                               iconUrl: item.iconUrl,
                               size: 40,
                             ),
@@ -821,7 +833,12 @@ class _CollectionsView extends StatelessWidget {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Row(
           children: [
@@ -904,185 +921,6 @@ class _CollectionsView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-        ],
-      ],
-    );
-  }
-}
-
-class _AiView extends StatelessWidget {
-  const _AiView({
-    required this.hub,
-    required this.s,
-    required this.controller,
-    required this.theme,
-  });
-
-  final HubController hub;
-  final HubStrings s;
-  final TextEditingController controller;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = theme.brightness == Brightness.dark;
-    final hasGemini = hub.repo.geminiApiKey.trim().isNotEmpty;
-    final res = hub.aiResult;
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      children: [
-        GlassCard(
-          dark: dark,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.auto_awesome_rounded,
-                    color: DarkGlassPalette.mint,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      hasGemini ? s.aiModeGemini : s.aiModeLocal,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: DarkGlassPalette.mint,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(s.aiIntro, style: theme.textTheme.bodySmall),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                maxLines: 2,
-                decoration: InputDecoration(hintText: s.aiInputHint),
-              ),
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: hub.runningAi
-                    ? null
-                    : () => hub.runAiRecommendation(
-                        controller.text,
-                        fa: s.isFa,
-                      ),
-                icon: hub.runningAi
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.psychology_rounded, size: 18),
-                label: Text(s.askAi),
-              ),
-            ],
-          ),
-        ),
-        if (hub.lastError.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          GlassCard(
-            dark: dark,
-            borderColor: DarkGlassPalette.coral.withValues(alpha: 0.45),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.error_outline_rounded,
-                  color: DarkGlassPalette.coral,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    s.aiErrorSummary(hub.lastError),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: DarkGlassPalette.coral,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (res != null) ...[
-          const SizedBox(height: 12),
-          if (res.summary.isNotEmpty)
-            GlassCard(
-              dark: dark,
-              borderColor: DarkGlassPalette.purple.withValues(alpha: 0.45),
-              child: Text(res.summary, style: theme.textTheme.bodyMedium),
-            ),
-          if (res.apps.isEmpty) ...[
-            const SizedBox(height: 10),
-            GlassCard(
-              dark: dark,
-              child: Row(
-                children: [
-                  const Icon(Icons.search_off_rounded),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      s.aiNoMatches,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
-          for (final app in res.apps) ...[
-            GlassCard(
-              dark: dark,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => AppProfilePage(
-                    hub: hub,
-                    packageName: app.packageName,
-                    installed: hub.findInstalled(app.packageName),
-                    initialUnified: app,
-                  ),
-                ),
-              ),
-              child: Row(
-                children: [
-                  AppIconBadge(iconUrl: app.iconUrl, size: 46),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          app.displayTitle,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          [
-                            if (app.bestRating > 0)
-                              '${app.bestRating.toStringAsFixed(1)} ★',
-                            !app.hasKnownPrice
-                                ? s.unknown
-                                : (app.isFreeAnywhere ? s.free : s.paid),
-                            if (app.bestSizeLabel.isNotEmpty) app.bestSizeLabel,
-                            s.availableInStores(app.listings.length),
-                          ].join(' · '),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.chevron_right_rounded),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
         ],
       ],
     );

@@ -8,6 +8,8 @@ class HubDownloadTask {
     required this.downloadedBytes,
     required this.reason,
     required this.reasonText,
+    this.supportsRanges = false,
+    this.connections = 4,
   });
 
   factory HubDownloadTask.fromPlatformMap(Map<Object?, Object?> map) {
@@ -23,6 +25,8 @@ class HubDownloadTask {
       downloadedBytes: asInt(map['downloadedBytes']),
       reason: asInt(map['reason']),
       reasonText: '${map['reasonText'] ?? ''}',
+      supportsRanges: map['supportsRanges'] == true,
+      connections: asInt(map['connections'], fallback: 4).clamp(1, 8),
     );
   }
 
@@ -34,6 +38,8 @@ class HubDownloadTask {
   final int downloadedBytes;
   final int reason;
   final String reasonText;
+  final bool supportsRanges;
+  final int connections;
 
   bool get isComplete => status == 'completed';
   bool get isActive => status == 'running' || status == 'pending';

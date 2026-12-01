@@ -14,6 +14,7 @@ class AppIconBadge extends StatelessWidget {
   const AppIconBadge({
     super.key,
     this.iconFuture,
+    this.initialBytes,
     this.iconUrl = '',
     this.size = 46,
     this.hasUpdate = false,
@@ -21,6 +22,7 @@ class AppIconBadge extends StatelessWidget {
   });
 
   final Future<Uint8List?>? iconFuture;
+  final Uint8List? initialBytes;
   final String iconUrl;
   final double size;
   final bool hasUpdate;
@@ -32,6 +34,16 @@ class AppIconBadge extends StatelessWidget {
     final radius = BorderRadius.circular(size * 0.25);
 
     Widget coreIcon() {
+      final cached = initialBytes;
+      if (cached != null && cached.isNotEmpty) {
+        return Image.memory(
+          cached,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
+      }
       if (iconFuture != null) {
         return FutureBuilder<Uint8List?>(
           future: iconFuture,

@@ -44,9 +44,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newFixedThreadPool(8)
     private val main = Handler(Looper.getMainLooper())
     private var pendingUninstall: Pair<String, Result>? = null
+    private var pendingMediaPermResult: Result? = null
     private var pendingSharedText: String? = null
     private var appHubChannel: MethodChannel? = null
     private val chunkedDownloader by lazy { ChunkedDownloader(applicationContext) }
@@ -77,7 +78,8 @@ class MainActivity : FlutterActivity() {
                 "downloadEnqueue" -> {
                     val url = call.argument<String>("url") ?: ""
                     val title = call.argument<String>("title") ?: ""
-                    result.success(chunkedDownloader.enqueue(url, title))
+                    val connections = call.argument<Number>("connections")?.toInt() ?: 4
+                    result.success(chunkedDownloader.enqueue(url, title, connections))
                 }
                 "downloadList" -> inBackground(result) {
                     val chunked = chunkedDownloader.list()
@@ -130,12 +132,28 @@ class MainActivity : FlutterActivity() {
                     val code = call.argument<String>("code") ?: ""
                     inBackground(result) { telegramTd.sendCode(code) }
                 }
+                "tgResendCode" -> inBackground(result) { telegramTd.resendCode() }
+                "tgResetAuth" -> inBackground(result) { telegramTd.resetAuth() }
+                "tgSetProxy" -> {
+                    val type = call.argument<String>("type") ?: "socks5"
+                    val server = call.argument<String>("server") ?: ""
+                    val port = call.argument<Number>("port")?.toInt() ?: 0
+                    val username = call.argument<String>("username") ?: ""
+                    val password = call.argument<String>("password") ?: ""
+                    val secret = call.argument<String>("secret") ?: ""
+                    inBackground(result) {
+                        telegramTd.setProxy(type, server, port, username, password, secret)
+                    }
+                }
                 "tgSendPassword" -> {
                     val password = call.argument<String>("password") ?: ""
                     inBackground(result) { telegramTd.sendPassword(password) }
                 }
                 "tgLogout" -> inBackground(result) { telegramTd.logout() }
-                "tgListFiles" -> inBackground(result) { telegramTd.listSavedFiles() }
+                "tgListFiles" -> {
+                    val chatMode = call.argument<String>("chatMode") ?: "bot"
+                    inBackground(result) { telegramTd.listSavedFiles(chatMode) }
+                }
                 "tgDownloadFile" -> {
                     val fileId = call.argument<Number>("fileId")?.toInt() ?: 0
                     val fileName = call.argument<String>("fileName") ?: ""
@@ -155,10 +173,7 @@ class MainActivity : FlutterActivity() {
                     val path = if (parsed?.scheme == "file" || parsed?.scheme == null) parsed?.path ?: localUri else ""
                     result.success(openFile(path, localUri, mime))
                 }
-                "requestMediaPermissions" -> {
-                    requestMediaPermissionsIfNeeded()
-                    result.success(hasMediaPermissions())
-                }
+                "requestMediaPermissions" -> requestMediaPermissions(result)
                 "hasMediaPermissions" -> result.success(hasMediaPermissions())
                 "installedAppsDetailed" -> inBackground(result) { installedAppsDetailed() }
                 "deviceInfo" -> inBackground(result) { deviceInfo() }
@@ -757,6 +772,21 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun hasMediaPermissions(): Boolean {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val visualSelected = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasMedia = listOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO,
+                android.Manifest.permission.READ_MEDIA_AUDIO,
+            ).any {
+                androidx.core.content.ContextCompat.checkSelfPermission(this, it) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            return hasMedia || visualSelected
+        }
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(
                 android.Manifest.permission.READ_MEDIA_IMAGES,
@@ -772,7 +802,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun requestMediaPermissionsIfNeeded() {
+    private fun requestMediaPermissions(result: Result) {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(
                 android.Manifest.permission.READ_MEDIA_IMAGES,
@@ -786,9 +816,13 @@ class MainActivity : FlutterActivity() {
             androidx.core.content.ContextCompat.checkSelfPermission(this, it) !=
                 PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isNotEmpty()) {
-            androidx.core.app.ActivityCompat.requestPermissions(this, missing.toTypedArray(), 9021)
+        if (missing.isEmpty()) {
+            result.success(true)
+            return
         }
+        pendingMediaPermResult?.success(hasMediaPermissions())
+        pendingMediaPermResult = result
+        androidx.core.app.ActivityCompat.requestPermissions(this, missing.toTypedArray(), MEDIA_PERM_REQUEST)
     }
 
     private fun scanStorageBreakdown(): Map<String, Any> {
@@ -850,39 +884,67 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // Documents & Archives via MediaStore.Files + Downloads fallback
+        // Documents & Archives via MediaStore.Files + MediaStore.Downloads + Downloads/Documents walk
         runCatching {
-            val docExtensions = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "zip", "rar", "7z", "apk", "tar", "gz")
-            val seenPaths = HashSet<String>()
+            val docExtensions = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "zip", "rar", "7z", "apk", "tar", "gz", "csv", "epub", "json")
+            val seenKeys = HashSet<String>()
             val filesUri = MediaStore.Files.getContentUri("external")
             val proj = arrayOf(
                 MediaStore.Files.FileColumns.DISPLAY_NAME,
-                MediaStore.Files.FileColumns.DATA,
                 MediaStore.Files.FileColumns.SIZE,
+                MediaStore.Files.FileColumns.MIME_TYPE,
             )
             contentResolver.query(filesUri, proj, null, null, null)?.use { cursor ->
                 val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                val pathCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
                 val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
                 while (cursor.moveToNext()) {
                     val name = if (nameCol != -1) cursor.getString(nameCol).orEmpty() else ""
-                    val path = if (pathCol != -1) cursor.getString(pathCol).orEmpty() else ""
-                    val ext = (name.ifBlank { path }).substringAfterLast('.', "").lowercase()
-                    if (ext in docExtensions) {
+                    val mime = if (mimeCol != -1) cursor.getString(mimeCol).orEmpty() else ""
+                    val ext = name.substringAfterLast('.', "").lowercase()
+                    val isDoc = ext in docExtensions ||
+                        mime == "application/pdf" ||
+                        mime.startsWith("application/vnd.") ||
+                        mime == "application/zip"
+                    if (isDoc) {
                         val s = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
-                        if (s > 0 && (path.isBlank() || seenPaths.add(path))) {
+                        if (s > 0 && seenKeys.add("$name|$s")) {
                             docsBytes += s
                             docsCount++
                         }
                     }
                 }
             }
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            if (downloadsDir != null && downloadsDir.exists()) {
-                downloadsDir.walkTopDown().maxDepth(3).forEach { f ->
-                    if (f.isFile && f.extension.lowercase() in docExtensions && seenPaths.add(f.absolutePath)) {
-                        docsBytes += f.length()
-                        docsCount++
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val dlProj = arrayOf(
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.SIZE,
+                )
+                contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, dlProj, null, null, null)?.use { cursor ->
+                    val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Downloads.SIZE)
+                    while (cursor.moveToNext()) {
+                        val name = if (nameCol != -1) cursor.getString(nameCol).orEmpty() else ""
+                        val s = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (s > 0 && ext in docExtensions && seenKeys.add("$name|$s")) {
+                            docsBytes += s
+                            docsCount++
+                        }
+                    }
+                }
+            }
+            for (dirType in listOf(Environment.DIRECTORY_DOWNLOADS, Environment.DIRECTORY_DOCUMENTS)) {
+                val dir = Environment.getExternalStoragePublicDirectory(dirType)
+                if (dir != null && dir.exists()) {
+                    dir.walkTopDown().maxDepth(4).forEach { f ->
+                        if (f.isFile && f.extension.lowercase() in docExtensions) {
+                            val s = f.length()
+                            if (s > 0 && seenKeys.add("${f.name}|$s")) {
+                                docsBytes += s
+                                docsCount++
+                            }
+                        }
                     }
                 }
             }
@@ -915,6 +977,7 @@ class MainActivity : FlutterActivity() {
             "documentsCount" to docsCount,
             "appsBytes" to appsBytes,
             "otherBytes" to otherBytes,
+            "hasMediaPermission" to hasMediaPermissions(),
         )
     }
 
@@ -1165,6 +1228,20 @@ class MainActivity : FlutterActivity() {
         true
     }.getOrDefault(false)
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == MEDIA_PERM_REQUEST) {
+            val granted = hasMediaPermissions()
+            pendingMediaPermResult?.success(granted)
+            pendingMediaPermResult = null
+            appHubChannel?.invokeMethod("mediaPermissionsResult", granted)
+        }
+    }
+
     @Deprecated("Uninstall activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -1178,12 +1255,15 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         pendingUninstall?.second?.success(false)
         pendingUninstall = null
+        pendingMediaPermResult?.success(false)
+        pendingMediaPermResult = null
         worker.shutdown()
         super.onDestroy()
     }
 
     companion object {
         private const val UNINSTALL_REQUEST = 10
+        private const val MEDIA_PERM_REQUEST = 9021
         private const val DOWNLOAD_PREFS = "hub_downloads"
         private const val DOWNLOAD_IDS_KEY = "tracked_ids"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"

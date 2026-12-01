@@ -1134,12 +1134,14 @@ void main() {
     await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Invalid or corrupted collection code. Paste a valid IceDragon code or JSON.'),
+      find.text('Invalid or corrupted collection code. Paste a valid Omnix code or JSON.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
+    await tester.pumpWidget(_wrap(StoreHubPage(hub: hub)));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('App Intelligence'));
     await tester.tap(find.text('App Intelligence'));
     await tester.pumpAndSettle();
@@ -1215,7 +1217,7 @@ void main() {
     for (final (idx, icon) in [
       (1, Icons.travel_explore_outlined),
       (2, Icons.auto_awesome_outlined),
-      (3, Icons.settings_outlined),
+      (3, Icons.download_outlined),
       (0, Icons.apps_outlined),
     ]) {
       await tester.tap(find.byIcon(icon));
@@ -1226,6 +1228,10 @@ void main() {
         idx,
       );
     }
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byType(HubSettingsPage), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
   });

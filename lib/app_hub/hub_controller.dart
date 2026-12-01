@@ -186,6 +186,7 @@ class HubController extends ChangeNotifier {
   DeviceEnvironment device = const DeviceEnvironment();
   List<InstalledAppDetail> installedApps = const [];
   final Map<String, Future<Uint8List?>> _icons = {};
+  final Map<String, Uint8List> _iconBytes = {};
 
   bool loadingApps = false;
   bool categorizing = false;
@@ -243,6 +244,7 @@ class HubController extends ChangeNotifier {
       var changed = false;
       final installedPkgs = {for (final a in installedApps) a.package};
       _icons.removeWhere((k, _) => !installedPkgs.contains(k));
+      _iconBytes.removeWhere((k, _) => !installedPkgs.contains(k));
       if (repo.updateCache.isNotEmpty) {
         final beforeLen = repo.updateCache.length;
         repo.updateCache.removeWhere((k, _) => !installedPkgs.contains(k));
@@ -288,8 +290,27 @@ class HubController extends ChangeNotifier {
     }
   }
 
-  Future<Uint8List?> iconFor(String package) =>
-      _icons.putIfAbsent(package, () => platform.appIcon(package));
+  Uint8List? cachedIconBytes(String package) => _iconBytes[package];
+
+  Future<Uint8List?> iconFor(String package) {
+    final ready = _iconBytes[package];
+    if (ready != null) return Future.value(ready);
+    final existing = _icons[package];
+    if (existing != null) return existing;
+    final future = platform.appIcon(package).then((bytes) {
+      if (bytes != null && bytes.isNotEmpty) {
+        _iconBytes[package] = bytes;
+      } else {
+        _icons.remove(package);
+      }
+      return bytes;
+    }, onError: (_) {
+      _icons.remove(package);
+      return null;
+    });
+    _icons[package] = future;
+    return future;
+  }
 
   InstalledAppDetail? findInstalled(String package) {
     for (final a in installedApps) {

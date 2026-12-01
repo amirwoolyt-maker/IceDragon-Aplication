@@ -13,9 +13,14 @@ import 'storage_cleaner_page.dart';
 
 /// Installed Apps Manager (#1, #2, #4, #5, #6, #7, #11, #13).
 class AppsManagerPage extends StatefulWidget {
-  const AppsManagerPage({super.key, required this.hub});
+  const AppsManagerPage({
+    super.key,
+    required this.hub,
+    this.onOpenSettings,
+  });
 
   final HubController hub;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<AppsManagerPage> createState() => _AppsManagerPageState();
@@ -185,11 +190,57 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
           child: Scaffold(
             backgroundColor: Colors.transparent,
             appBar: AppBar(
-              title: Text(
-                _multiSelect
-                    ? s.selectedCount(_selected.length)
-                    : '${s.appsTitle} (${visible.length})',
-              ),
+              title: _multiSelect
+                  ? Text(s.selectedCount(_selected.length))
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9),
+                            gradient: const LinearGradient(
+                              colors: [
+                                DarkGlassPalette.cyan,
+                                DarkGlassPalette.purple,
+                              ],
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.apps_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Text(
+                          s.appTitle,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: DarkGlassPalette.cyan.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${visible.length}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: DarkGlassPalette.cyan,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
               actions: [
               IconButton(
                 tooltip: s.scanUpdates,
@@ -219,41 +270,6 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                       ),
               ),
               IconButton(
-                tooltip: s.autoCategorize,
-                onPressed: hub.categorizing
-                    ? null
-                    : () async {
-                        final count = await hub.autoCategorizeFromStores(
-                          hl: s.isFa ? 'fa' : 'en',
-                        );
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(
-                            content: Text(s.autoCategorizedDone(count)),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                icon: hub.categorizing
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.auto_fix_high_rounded),
-              ),
-              IconButton(
-                tooltip: s.manageStorageAction,
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => StorageCleanerPage(hub: hub),
-                  ),
-                ),
-                icon: const Icon(
-                  Icons.cleaning_services_rounded,
-                  color: DarkGlassPalette.cyan,
-                ),
-              ),
-              IconButton(
                 tooltip: s.multiSelect,
                 onPressed: () => setState(() {
                   _multiSelect = !_multiSelect;
@@ -265,8 +281,14 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                       : Icons.check_box_outlined,
                 ),
               ),
+              if (widget.onOpenSettings != null)
+                IconButton(
+                  tooltip: s.navSettings,
+                  onPressed: widget.onOpenSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                ),
               PopupMenuButton<String>(
-                onSelected: (value) {
+                onSelected: (value) async {
                   if (value == 'system') {
                     setState(() => _showSystem = !_showSystem);
                   } else if (value == 'new_cat') {
@@ -277,19 +299,34 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                         builder: (_) => StorageCleanerPage(hub: hub),
                       ),
                     );
+                  } else if (value == 'categorize' && !hub.categorizing) {
+                    final count = await hub.autoCategorizeFromStores(
+                      hl: s.isFa ? 'fa' : 'en',
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(s.autoCategorizedDone(count)),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
                   } else if (value == 'refresh') {
                     hub.refreshInstalledApps();
                   }
                 },
                 itemBuilder: (ctx) => [
+                  PopupMenuItem<String>(
+                    value: 'storage',
+                    child: Text(s.manageStorageAction),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'categorize',
+                    child: Text(s.autoCategorize),
+                  ),
                   CheckedPopupMenuItem<String>(
                     value: 'system',
                     checked: _showSystem,
                     child: Text(s.systemApps),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'storage',
-                    child: Text(s.manageStorageAction),
                   ),
                   PopupMenuItem<String>(
                     value: 'new_cat',
@@ -494,7 +531,12 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
               else
                 Expanded(
                   child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 90),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      24 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     itemCount: visible.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, i) {
@@ -562,6 +604,7 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                               ],
                               AppIconBadge(
                                 iconFuture: hub.iconFor(app.package),
+                                initialBytes: hub.cachedIconBytes(app.package),
                                 size: 48,
                                 hasUpdate: hasUpdate,
                                 updateTooltip: s.updateAvailableBadge,
