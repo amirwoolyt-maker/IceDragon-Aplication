@@ -299,7 +299,6 @@ class MainActivity : FlutterActivity() {
             DownloadManager.ERROR_DEVICE_NOT_FOUND -> "Storage device unavailable"
             DownloadManager.ERROR_CANNOT_RESUME -> "Download cannot resume"
             DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File already exists"
-            DownloadManager.ERROR_BLOCKED -> "Download blocked by Android"
             else -> "Download failed"
         }
         else -> ""
