@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
     private var pendingUninstall: Pair<String, Result>? = null
     private var pendingSharedText: String? = null
     private var appHubChannel: MethodChannel? = null
+    private val chunkedDownloader by lazy { ChunkedDownloader(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,20 +76,44 @@ class MainActivity : FlutterActivity() {
                 "downloadEnqueue" -> {
                     val url = call.argument<String>("url") ?: ""
                     val title = call.argument<String>("title") ?: ""
-                    result.success(enqueueDownload(url, title))
+                    result.success(chunkedDownloader.enqueue(url, title))
                 }
-                "downloadList" -> inBackground(result) { listDownloads() }
+                "downloadList" -> inBackground(result) {
+                    val chunked = chunkedDownloader.list()
+                    val legacy = listDownloads()
+                    if (legacy.isEmpty()) chunked else chunked + legacy
+                }
+                "downloadPause" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    result.success(chunkedDownloader.pause(id))
+                }
+                "downloadResume" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    result.success(chunkedDownloader.resume(id))
+                }
                 "downloadCancel" -> {
                     val id = call.argument<Number>("id")?.toLong() ?: -1L
-                    result.success(cancelDownload(id))
+                    result.success(chunkedDownloader.cancel(id) || cancelDownload(id))
                 }
                 "downloadForget" -> {
                     val id = call.argument<Number>("id")?.toLong() ?: -1L
-                    result.success(forgetDownload(id))
+                    result.success(chunkedDownloader.forget(id) || forgetDownload(id))
                 }
                 "downloadOpen" -> {
                     val id = call.argument<Number>("id")?.toLong() ?: -1L
-                    result.success(openDownload(id))
+                    val chunkedItem = chunkedDownloader.list().firstOrNull { (it["id"] as? Long) == id }
+                    val localUri = chunkedItem?.get("localUri") as? String
+                    if (!localUri.isNullOrBlank()) {
+                        val title = chunkedItem["title"] as? String ?: ""
+                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                            title.substringAfterLast('.', "").lowercase(),
+                        ) ?: "*/*"
+                        val parsed = runCatching { Uri.parse(localUri) }.getOrNull()
+                        val path = if (parsed?.scheme == "file") parsed.path.orEmpty() else ""
+                        result.success(openFile(path, localUri, mime))
+                    } else {
+                        result.success(openDownload(id))
+                    }
                 }
                 "installedAppsDetailed" -> inBackground(result) { installedAppsDetailed() }
                 "deviceInfo" -> inBackground(result) { deviceInfo() }

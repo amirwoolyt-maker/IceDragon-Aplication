@@ -161,6 +161,16 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     await _refresh();
   }
 
+  Future<void> _pause(HubDownloadTask task) async {
+    await AppHubPlatformChannel.pauseDownload(task.id);
+    await _refresh();
+  }
+
+  Future<void> _resume(HubDownloadTask task) async {
+    await AppHubPlatformChannel.resumeDownload(task.id);
+    await _refresh();
+  }
+
   Future<void> _open(HubDownloadTask task) async {
     if (!await AppHubPlatformChannel.openDownload(task.id) && mounted) {
       _showMessage(HubStrings.of(context).downloadOpenFailed);
@@ -421,6 +431,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     formatBytes: _formatBytes,
                     statusText: _statusText,
                     onOpen: () => _open(task),
+                    onPause: () => _pause(task),
+                    onResume: () => _resume(task),
                     onCancel: () => _cancel(task),
                     onRetry: () {
                       _urlController.text = task.url;
@@ -513,6 +525,8 @@ class _DownloadTile extends StatelessWidget {
     required this.formatBytes,
     required this.statusText,
     required this.onOpen,
+    required this.onPause,
+    required this.onResume,
     required this.onCancel,
     required this.onRetry,
     required this.onForget,
@@ -525,6 +539,8 @@ class _DownloadTile extends StatelessWidget {
   final String Function(int) formatBytes;
   final String Function(HubStrings, String) statusText;
   final VoidCallback onOpen;
+  final VoidCallback onPause;
+  final VoidCallback onResume;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
   final VoidCallback onForget;
@@ -647,15 +663,33 @@ class _DownloadTile extends StatelessWidget {
                   onPressed: onForget,
                   icon: const Icon(Icons.close_rounded, size: 20),
                 ),
-              ] else
+              ] else if (task.status == 'paused') ...[
+                IconButton(
+                  tooltip: s.downloadRetry,
+                  onPressed: onResume,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                ),
                 IconButton(
                   tooltip: s.downloadCancel,
                   onPressed: onCancel,
                   icon: const Icon(Icons.close_rounded, size: 20),
                 ),
+              ] else ...[
+                IconButton(
+                  tooltip: s.downloadPaused,
+                  onPressed: onPause,
+                  icon: const Icon(Icons.pause_rounded, size: 20),
+                ),
+                IconButton(
+                  tooltip: s.downloadCancel,
+                  onPressed: onCancel,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
             ],
           ),
-          if (task.status == 'failed' && task.reason != 0)
+          if (task.status == 'failed' &&
+              (task.reason != 0 || task.reasonText.isNotEmpty))
             Text(
               task.reasonText.isEmpty
                   ? 'Android download error ${task.reason}'

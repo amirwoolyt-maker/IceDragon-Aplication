@@ -78,6 +78,28 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<bool> pauseDownload(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadPause', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> resumeDownload(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadResume', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static Future<bool> forgetDownload(int id) async {
     try {
       return await _channel.invokeMethod<bool>('downloadForget', {'id': id}) ??

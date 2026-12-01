@@ -11,6 +11,10 @@ export default {
       return json({ ok: true, service: 'icedragon-telegram-bot' });
     }
 
+    if (request.method === 'GET' && url.pathname === '/dl') {
+      return handleDirectDownload(request, url, env);
+    }
+
     if (request.method !== 'POST' || url.pathname !== '/telegram/webhook') {
       return json({ ok: false, error: 'Not found' }, 404);
     }
@@ -38,7 +42,7 @@ export default {
     // Acknowledge Telegram quickly; the Worker keeps processing in the same
     // invocation after the response has been queued.
     ctx.waitUntil(
-      handleUpdate(update, env).catch((error) => {
+      handleUpdate(update, env, url.origin).catch((error) => {
         console.error('telegram update failed', safeError(error));
       }),
     );
@@ -46,7 +50,7 @@ export default {
   },
 };
 
-async function handleUpdate(update, env) {
+async function handleUpdate(update, env, origin) {
   const message = update?.message || update?.channel_post || update?.edited_message;
   if (!message?.chat?.id) return;
 
@@ -59,7 +63,7 @@ async function handleUpdate(update, env) {
 
   const media = mediaFromMessage(message);
   if (media) {
-    await relayTelegramMedia(env, chatId, media, message.caption || '');
+    await sendDirectMediaLink(env, chatId, media, origin);
     return;
   }
 
@@ -169,22 +173,146 @@ async function sendRemoteFile(env, chatId, url) {
   }
 }
 
-async function relayTelegramMedia(env, chatId, media, caption) {
-  const body = { chat_id: chatId, [media.method === 'sendPhoto' ? 'photo' : media.method.slice(4).toLowerCase()]: media.fileId };
-  if (caption) body.caption = caption;
-  const result = await telegram(env, media.method, body);
-  if (!result.ok) {
-    await sendMessage(env, chatId, 'رسانه دریافت شد، اما تلگرام اجازهٔ ارسال مجدد آن را نداد.');
+const MAX_BOT_GETFILE_BYTES = 20 * 1024 * 1024;
+const DL_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function sendDirectMediaLink(env, chatId, media, origin) {
+  if (media.fileSize && media.fileSize > MAX_BOT_GETFILE_BYTES) {
+    await sendMessage(
+      env,
+      chatId,
+      `حجم این فایل (${formatBytes(media.fileSize)}) از سقف ۲۰ مگابایتِ Bot API تلگرام بیشتر است و تلگرام به ربات‌ها اجازه دانلود مستقیمش را نمی‌دهد.`,
+    );
+    return;
   }
+
+  const info = await telegram(env, 'getFile', { file_id: media.fileId });
+  if (!info.ok || !info.result?.file_path) {
+    await sendMessage(
+      env,
+      chatId,
+      'تلگرام اجازهٔ دریافت لینک این فایل را نداد (معمولاً به‌خاطر حجم بالای ۲۰ مگابایت).',
+    );
+    return;
+  }
+
+  const fileName = media.fileName || info.result.file_path.split('/').pop() || 'telegram_file';
+  const exp = String(Date.now() + DL_LINK_TTL_MS);
+  const secret = env.WEBHOOK_SECRET?.trim() || '';
+  const sig = await signDownloadParams(secret, media.fileId, fileName, exp);
+  const dlUrl = new URL('/dl', origin);
+  dlUrl.searchParams.set('file_id', media.fileId);
+  dlUrl.searchParams.set('name', fileName);
+  dlUrl.searchParams.set('exp', exp);
+  dlUrl.searchParams.set('sig', sig);
+
+  await sendMessage(
+    env,
+    chatId,
+    `✅ لینک مستقیم آماده است (برای دانلود در IceDragon این لینک را Share یا کپی کنید):\n${dlUrl.toString()}`,
+  );
+}
+
+async function handleDirectDownload(request, url, env) {
+  if (!env.TG_BOT_TOKEN || !env.WEBHOOK_SECRET?.trim()) {
+    return json({ ok: false, error: 'Bot is not configured' }, 500);
+  }
+  const fileId = url.searchParams.get('file_id') || '';
+  const name = url.searchParams.get('name') || 'download';
+  const exp = url.searchParams.get('exp') || '';
+  const sig = url.searchParams.get('sig') || '';
+  if (!fileId || !exp || !sig || Number(exp) < Date.now()) {
+    return json({ ok: false, error: 'Link expired or invalid' }, 403);
+  }
+  const expectedSig = await signDownloadParams(env.WEBHOOK_SECRET.trim(), fileId, name, exp);
+  if (sig !== expectedSig) {
+    return json({ ok: false, error: 'Invalid signature' }, 403);
+  }
+
+  const info = await telegram(env, 'getFile', { file_id: fileId });
+  if (!info.ok || !info.result?.file_path) {
+    return json({ ok: false, error: 'Telegram getFile failed' }, 404);
+  }
+
+  const tgFileUrl = `${TELEGRAM_API}/file/bot${env.TG_BOT_TOKEN}/${info.result.file_path}`;
+  const forwardHeaders = new Headers();
+  const range = request.headers.get('range');
+  if (range) forwardHeaders.set('range', range);
+
+  const tgResp = await fetch(tgFileUrl, { headers: forwardHeaders });
+  if (!tgResp.ok && tgResp.status !== 206) {
+    return json({ ok: false, error: `Telegram upstream ${tgResp.status}` }, 502);
+  }
+
+  const headers = new Headers();
+  headers.set('content-type', tgResp.headers.get('content-type') || 'application/octet-stream');
+  headers.set('content-disposition', `attachment; filename="${name.replace(/"/g, '_')}"`);
+  for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+    const v = tgResp.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  return new Response(tgResp.body, { status: tgResp.status, headers });
+}
+
+async function signDownloadParams(secret, fileId, name, exp) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`${fileId}|${name}|${exp}`),
+  );
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function mediaFromMessage(message) {
-  if (message.document?.file_id) return { method: 'sendDocument', fileId: message.document.file_id };
-  if (message.video?.file_id) return { method: 'sendVideo', fileId: message.video.file_id };
-  if (message.audio?.file_id) return { method: 'sendAudio', fileId: message.audio.file_id };
-  if (message.animation?.file_id) return { method: 'sendAnimation', fileId: message.animation.file_id };
+  if (message.document?.file_id) {
+    return {
+      fileId: message.document.file_id,
+      fileName: message.document.file_name || '',
+      fileSize: message.document.file_size || 0,
+    };
+  }
+  if (message.video?.file_id) {
+    return {
+      fileId: message.video.file_id,
+      fileName: message.video.file_name || 'video.mp4',
+      fileSize: message.video.file_size || 0,
+    };
+  }
+  if (message.audio?.file_id) {
+    return {
+      fileId: message.audio.file_id,
+      fileName: message.audio.file_name || 'audio.mp3',
+      fileSize: message.audio.file_size || 0,
+    };
+  }
+  if (message.voice?.file_id) {
+    return {
+      fileId: message.voice.file_id,
+      fileName: 'voice.ogg',
+      fileSize: message.voice.file_size || 0,
+    };
+  }
+  if (message.animation?.file_id) {
+    return {
+      fileId: message.animation.file_id,
+      fileName: message.animation.file_name || 'animation.mp4',
+      fileSize: message.animation.file_size || 0,
+    };
+  }
   if (Array.isArray(message.photo) && message.photo.length > 0) {
-    return { method: 'sendPhoto', fileId: message.photo.at(-1).file_id };
+    const largest = message.photo.at(-1);
+    return {
+      fileId: largest.file_id,
+      fileName: 'photo.jpg',
+      fileSize: largest.file_size || 0,
+    };
   }
   return null;
 }
