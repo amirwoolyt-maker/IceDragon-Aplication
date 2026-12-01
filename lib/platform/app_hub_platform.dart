@@ -100,6 +100,136 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<Map<String, dynamic>> tgState() async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>('tgState');
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry('$k', v));
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<Map<String, dynamic>> tgStart(
+    int apiId,
+    String apiHash,
+  ) async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>('tgStart', {
+        'apiId': apiId,
+        'apiHash': apiHash,
+      });
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry('$k', v));
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<String?> tgSendPhone(String phone) async {
+    try {
+      return await _channel.invokeMethod<String>('tgSendPhone', {
+        'phone': phone,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return e.message;
+    }
+  }
+
+  static Future<String?> tgSendCode(String code) async {
+    try {
+      return await _channel.invokeMethod<String>('tgSendCode', {
+        'code': code,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return e.message;
+    }
+  }
+
+  static Future<String?> tgSendPassword(String password) async {
+    try {
+      return await _channel.invokeMethod<String>('tgSendPassword', {
+        'password': password,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      return e.message;
+    }
+  }
+
+  static Future<bool> tgLogout() async {
+    try {
+      return await _channel.invokeMethod<bool>('tgLogout') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<List<Map<Object?, Object?>>> tgListFiles() async {
+    try {
+      return await _channel.invokeListMethod<Map<Object?, Object?>>(
+            'tgListFiles',
+          ) ??
+          const [];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static Future<bool> tgDownloadFile(int fileId, String fileName) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgDownloadFile', {
+            'fileId': fileId,
+            'fileName': fileName,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgCancelDownload(int fileId) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgCancelDownload', {
+            'fileId': fileId,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgOpenFile(String localUri, String fileName) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgOpenFile', {
+            'localUri': localUri,
+            'fileName': fileName,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static Future<bool> forgetDownload(int id) async {
     try {
       return await _channel.invokeMethod<bool>('downloadForget', {'id': id}) ??

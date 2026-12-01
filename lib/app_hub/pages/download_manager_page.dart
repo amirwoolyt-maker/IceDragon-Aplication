@@ -7,6 +7,7 @@ import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../download_task.dart';
 import '../hub_strings.dart';
+import 'telegram_td_panel.dart';
 
 class DownloadManagerPage extends StatefulWidget {
   const DownloadManagerPage({
@@ -442,6 +443,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   ),
                   const SizedBox(height: 8),
                 ],
+              const SizedBox(height: 12),
+              TelegramTdPanel(dark: dark, formatBytes: _formatBytes),
               const SizedBox(height: 60),
             ],
           ),

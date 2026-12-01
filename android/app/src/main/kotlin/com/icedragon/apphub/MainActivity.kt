@@ -50,6 +50,7 @@ class MainActivity : FlutterActivity() {
     private var pendingSharedText: String? = null
     private var appHubChannel: MethodChannel? = null
     private val chunkedDownloader by lazy { ChunkedDownloader(applicationContext) }
+    private val telegramTd by lazy { TelegramTdManager(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,6 +115,45 @@ class MainActivity : FlutterActivity() {
                     } else {
                         result.success(openDownload(id))
                     }
+                }
+                "tgState" -> result.success(telegramTd.getState())
+                "tgStart" -> {
+                    val apiId = call.argument<Number>("apiId")?.toInt() ?: 0
+                    val apiHash = call.argument<String>("apiHash") ?: ""
+                    inBackground(result) { telegramTd.start(apiId, apiHash) }
+                }
+                "tgSendPhone" -> {
+                    val phone = call.argument<String>("phone") ?: ""
+                    inBackground(result) { telegramTd.sendPhone(phone) }
+                }
+                "tgSendCode" -> {
+                    val code = call.argument<String>("code") ?: ""
+                    inBackground(result) { telegramTd.sendCode(code) }
+                }
+                "tgSendPassword" -> {
+                    val password = call.argument<String>("password") ?: ""
+                    inBackground(result) { telegramTd.sendPassword(password) }
+                }
+                "tgLogout" -> inBackground(result) { telegramTd.logout() }
+                "tgListFiles" -> inBackground(result) { telegramTd.listSavedFiles() }
+                "tgDownloadFile" -> {
+                    val fileId = call.argument<Number>("fileId")?.toInt() ?: 0
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    result.success(telegramTd.downloadFile(fileId, fileName))
+                }
+                "tgCancelDownload" -> {
+                    val fileId = call.argument<Number>("fileId")?.toInt() ?: 0
+                    result.success(telegramTd.cancelDownload(fileId))
+                }
+                "tgOpenFile" -> {
+                    val localUri = call.argument<String>("localUri") ?: ""
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                        fileName.substringAfterLast('.', "").lowercase(),
+                    ) ?: "*/*"
+                    val parsed = runCatching { Uri.parse(localUri) }.getOrNull()
+                    val path = if (parsed?.scheme == "file" || parsed?.scheme == null) parsed?.path ?: localUri else ""
+                    result.success(openFile(path, localUri, mime))
                 }
                 "installedAppsDetailed" -> inBackground(result) { installedAppsDetailed() }
                 "deviceInfo" -> inBackground(result) { deviceInfo() }
