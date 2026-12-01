@@ -191,8 +191,26 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: icedragon-app-hub-apks
-          path: out/*.apk
+          name: Omnix-arm64-v8a
+          path: out/IceDragon-AppHub-arm64-v8a.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnix-armeabi-v7a
+          path: out/IceDragon-AppHub-armeabi-v7a.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnix-x86_64
+          path: out/IceDragon-AppHub-x86_64.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnix-universal
+          path: out/IceDragon-AppHub-universal.apk
           if-no-files-found: error
 
   release:
@@ -206,7 +224,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: icedragon-app-hub-apks
+          pattern: Omnix-*
+          merge-multiple: true
           path: release
 
       - name: Checksums & publish GitHub Release
