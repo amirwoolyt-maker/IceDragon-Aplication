@@ -181,7 +181,7 @@ async function sendDirectMediaLink(env, chatId, media, origin) {
     await sendMessage(
       env,
       chatId,
-      `حجم این فایل (${formatBytes(media.fileSize)}) از سقف ۲۰ مگابایتِ Bot API تلگرام بیشتر است و تلگرام به ربات‌ها اجازه دانلود مستقیمش را نمی‌دهد.`,
+      `✅ فایل دریافت شد (${formatBytes(media.fileSize)}).\n\nچون حجم فایل بالای ۲۰ مگابایت است، مستقیم وارد اپ **Omnix** ← بخش **دانلودر تلگرام** شوید و بدون محدودیت دانلودش کنید.`,
     );
     return;
   }

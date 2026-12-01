@@ -394,7 +394,7 @@ class HubStrings {
     'اجرای اسپید بوست هنگام باز کردن برنامه‌ها',
   );
   String get quickLanguageLabel => tr('App Language', 'زبان اپلیکیشن');
-  String get appTitle => tr('IceDragon App Hub', 'مدیریت هوشمند آیس‌دراگون');
+  String get appTitle => tr('Omnix', 'Omnix');
   String get navSettings => tr('Settings', 'تنظیمات');
   String get themeLabel => tr('Appearance', 'ظاهر برنامه');
   String get themeDark => tr('Dark Glass', 'شیشه‌ای تیره');

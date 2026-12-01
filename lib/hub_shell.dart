@@ -40,8 +40,8 @@ class _HubShellState extends State<HubShell> {
   void _receiveSharedText(String text) {
     if (!mounted || text.trim().isEmpty) return;
     setState(() {
-      _tab = 3;
-      _showDownloads = true;
+      _tab = 4;
+      _showDownloads = false;
       _sharedText = text;
     });
   }
@@ -51,11 +51,21 @@ class _HubShellState extends State<HubShell> {
   }
 
   void _openDownloads() {
-    if (mounted) setState(() => _showDownloads = true);
+    if (mounted) {
+      setState(() {
+        _tab = 4;
+        _showDownloads = false;
+      });
+    }
   }
 
   void _closeDownloads() {
-    if (mounted) setState(() => _showDownloads = false);
+    if (mounted) {
+      setState(() {
+        _tab = 0;
+        _showDownloads = false;
+      });
+    }
   }
 
   @override
@@ -73,7 +83,7 @@ class _HubShellState extends State<HubShell> {
       0 => AppsManagerPage(hub: widget.hub),
       1 => StoreHubPage(hub: widget.hub),
       2 => AssistantHubPage(hub: widget.hub),
-      3 when _showDownloads => DownloadManagerPage(
+      4 => DownloadManagerPage(
         sharedText: _sharedText,
         onSharedTextConsumed: _clearSharedText,
         onClose: _closeDownloads,
@@ -160,6 +170,11 @@ class _HubShellState extends State<HubShell> {
                       icon: const Icon(Icons.settings_outlined),
                       selectedIcon: const Icon(Icons.settings_rounded),
                       label: s.navSettings,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.download_outlined),
+                      selectedIcon: const Icon(Icons.download_rounded),
+                      label: s.navDownloads,
                     ),
                   ],
                 ),

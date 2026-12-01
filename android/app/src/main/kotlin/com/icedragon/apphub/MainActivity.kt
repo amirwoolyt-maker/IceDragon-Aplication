@@ -155,6 +155,11 @@ class MainActivity : FlutterActivity() {
                     val path = if (parsed?.scheme == "file" || parsed?.scheme == null) parsed?.path ?: localUri else ""
                     result.success(openFile(path, localUri, mime))
                 }
+                "requestMediaPermissions" -> {
+                    requestMediaPermissionsIfNeeded()
+                    result.success(hasMediaPermissions())
+                }
+                "hasMediaPermissions" -> result.success(hasMediaPermissions())
                 "installedAppsDetailed" -> inBackground(result) { installedAppsDetailed() }
                 "deviceInfo" -> inBackground(result) { deviceInfo() }
                 "appIcon" -> {
@@ -751,6 +756,41 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun hasMediaPermissions(): Boolean {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO,
+                android.Manifest.permission.READ_MEDIA_AUDIO,
+            )
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        return perms.all {
+            androidx.core.content.ContextCompat.checkSelfPermission(this, it) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestMediaPermissionsIfNeeded() {
+        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                android.Manifest.permission.READ_MEDIA_IMAGES,
+                android.Manifest.permission.READ_MEDIA_VIDEO,
+                android.Manifest.permission.READ_MEDIA_AUDIO,
+            )
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        val missing = perms.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(this, it) !=
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            androidx.core.app.ActivityCompat.requestPermissions(this, missing.toTypedArray(), 9021)
+        }
+    }
+
     private fun scanStorageBreakdown(): Map<String, Any> {
         val stat = StatFs(Environment.getDataDirectory().path)
         val totalBytes = stat.totalBytes
@@ -810,13 +850,37 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // Documents & Archives from Downloads
+        // Documents & Archives via MediaStore.Files + Downloads fallback
         runCatching {
             val docExtensions = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "zip", "rar", "7z", "apk", "tar", "gz")
+            val seenPaths = HashSet<String>()
+            val filesUri = MediaStore.Files.getContentUri("external")
+            val proj = arrayOf(
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.SIZE,
+            )
+            contentResolver.query(filesUri, proj, null, null, null)?.use { cursor ->
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val pathCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                while (cursor.moveToNext()) {
+                    val name = if (nameCol != -1) cursor.getString(nameCol).orEmpty() else ""
+                    val path = if (pathCol != -1) cursor.getString(pathCol).orEmpty() else ""
+                    val ext = (name.ifBlank { path }).substringAfterLast('.', "").lowercase()
+                    if (ext in docExtensions) {
+                        val s = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+                        if (s > 0 && (path.isBlank() || seenPaths.add(path))) {
+                            docsBytes += s
+                            docsCount++
+                        }
+                    }
+                }
+            }
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             if (downloadsDir != null && downloadsDir.exists()) {
                 downloadsDir.walkTopDown().maxDepth(3).forEach { f ->
-                    if (f.isFile && f.extension.lowercase() in docExtensions) {
+                    if (f.isFile && f.extension.lowercase() in docExtensions && seenPaths.add(f.absolutePath)) {
                         docsBytes += f.length()
                         docsCount++
                     }

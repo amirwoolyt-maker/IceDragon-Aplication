@@ -197,6 +197,28 @@ class StoreAggregator {
           errors[StoreId.appStore] = '$e';
         }
       }(),
+      () async {
+        if (directPackage) return;
+        try {
+          final hits = await searchFdroid(trimmed, proxyAddress: proxyAddress);
+          reachable[StoreId.fdroid] = true;
+          addHits(StoreId.fdroid, hits);
+        } catch (e) {
+          reachable[StoreId.fdroid] = false;
+          errors[StoreId.fdroid] = '$e';
+        }
+      }(),
+      () async {
+        if (directPackage) return;
+        try {
+          final hits = await searchApkPure(trimmed, proxyAddress: proxyAddress);
+          reachable[StoreId.apkpure] = true;
+          addHits(StoreId.apkpure, hits);
+        } catch (e) {
+          reachable[StoreId.apkpure] = false;
+          errors[StoreId.apkpure] = '$e';
+        }
+      }(),
     ]);
 
     // Rank packages found in multiple stores first while keeping query order.
@@ -1714,5 +1736,89 @@ class StoreAggregator {
       return code == null ? m.group(0)! : String.fromCharCode(code);
     });
     return s;
+  }
+
+  /// Searches F-Droid's official open-source JSON search API.
+  Future<List<StoreListing>> searchFdroid(
+    String query, {
+    String? proxyAddress,
+  }) async {
+    final uri = Uri.https('search.f-droid.org', '/api/search_apps', {
+      'q': query,
+    });
+    final client = _openClient(proxyAddress);
+    try {
+      final (code, body) = await _get(client, uri.toString());
+      if (code != 200) throw HttpException('F-Droid HTTP $code', uri: uri);
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, Object?>) return const [];
+      final apps = decoded['apps'];
+      if (apps is! List) return const [];
+      final out = <StoreListing>[];
+      for (final raw in apps.take(12)) {
+        if (raw is! Map<String, Object?>) continue;
+        final url = '${raw['url'] ?? ''}';
+        final pkg =
+            Uri.tryParse(url)?.pathSegments.lastWhere(
+              (s) => s.isNotEmpty,
+              orElse: () => '',
+            ) ??
+            '';
+        if (pkg.isEmpty) continue;
+        out.add(
+          StoreListing(
+            store: StoreId.fdroid,
+            packageName: pkg,
+            title: '${raw['name'] ?? pkg}',
+            description: '${raw['summary'] ?? ''}',
+            iconUrl: '${raw['icon'] ?? ''}',
+            storeUrl: url,
+            priceLabel: 'Free',
+            isFree: true,
+          ),
+        );
+      }
+      return out;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Searches APKPure's suggestion endpoint for Android APK packages.
+  Future<List<StoreListing>> searchApkPure(
+    String query, {
+    String? proxyAddress,
+  }) async {
+    final uri = Uri.https('apkpure.com', '/api/v1/search_suggestion_new', {
+      'key': query,
+    });
+    final client = _openClient(proxyAddress);
+    try {
+      final (code, body) = await _get(client, uri.toString());
+      if (code != 200) throw HttpException('APKPure HTTP $code', uri: uri);
+      final decoded = jsonDecode(body);
+      if (decoded is! List) return const [];
+      final out = <StoreListing>[];
+      for (final raw in decoded.take(12)) {
+        if (raw is! Map<String, Object?>) continue;
+        final pkg = '${raw['packageName'] ?? ''}'.trim();
+        if (pkg.isEmpty) continue;
+        final title = '${raw['title'] ?? pkg}';
+        out.add(
+          StoreListing(
+            store: StoreId.apkpure,
+            packageName: pkg,
+            title: title,
+            iconUrl: '${raw['icon'] ?? ''}',
+            storeUrl: 'https://apkpure.com/search?q=${Uri.encodeComponent(pkg)}',
+            priceLabel: 'Free',
+            isFree: true,
+          ),
+        );
+      }
+      return out;
+    } finally {
+      client.close(force: true);
+    }
   }
 }

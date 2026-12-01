@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_hub/hub_controller.dart';
@@ -56,7 +57,25 @@ class _IceDragonHubAppState extends State<IceDragonHubApp> {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          home: HubShell(hub: widget.hub, settings: widget.settings),
+          home: Builder(
+            builder: (ctx) {
+              final isDark = Theme.of(ctx).brightness == Brightness.dark;
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness:
+                      isDark ? Brightness.light : Brightness.dark,
+                  systemNavigationBarColor: isDark
+                      ? DarkGlassPalette.bgBottom
+                      : DarkGlassPalette.lightBgBottom,
+                  systemNavigationBarIconBrightness:
+                      isDark ? Brightness.light : Brightness.dark,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                ),
+                child: HubShell(hub: widget.hub, settings: widget.settings),
+              );
+            },
+          ),
         );
       },
     );

@@ -425,6 +425,17 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<bool> requestMediaPermissions() async {
+    try {
+      return await _channel.invokeMethod<bool>('requestMediaPermissions') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Scans device storage breakdown across images, videos, audio, documents, apps & system.
   static Future<Map<Object?, Object?>> scanStorageBreakdown() async {
     try {

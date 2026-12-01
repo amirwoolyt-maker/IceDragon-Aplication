@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../hub_settings.dart';
 import '../../theme/hub_theme.dart';
+import '../app_intelligence.dart';
 import '../hub_controller.dart';
 import '../hub_models.dart';
 import '../hub_strings.dart';
@@ -363,7 +364,7 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    s.geminiApiKeyLabel,
+                    s.tr('AI Provider & API Key (Top 10 AIs)', 'ارائه‌دهنده هوش مصنوعی و کلید API (۱۰ هوش مصنوعی برتر)'),
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -376,13 +377,32 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: aiProviderById(hub.repo.aiProviderId).id,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: s.tr('AI Provider', 'سرویس هوش مصنوعی'),
+                    ),
+                    items: [
+                      for (final p in supportedAiProviders)
+                        DropdownMenuItem(value: p.id, child: Text(p.label)),
+                    ],
+                    onChanged: (id) async {
+                      if (id == null) return;
+                      await hub.setAiProvider(id);
+                      if (mounted) {
+                        setState(() => _keyCtrl.text = hub.repo.geminiApiKey);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _keyCtrl,
                     obscureText: _obscureKey,
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'AIza...',
+                      hintText: aiProviderById(hub.repo.aiProviderId).keyHint,
                       suffixIcon: IconButton(
                         onPressed: () =>
                             setState(() => _obscureKey = !_obscureKey),

@@ -7,7 +7,9 @@ enum StoreId {
   bazaar('bazaar', 'Cafe Bazaar', 'کافه‌بازار'),
   myket('myket', 'Myket', 'مایکت'),
   appStore('appStore', 'App Store (Apple)', 'اپ استور (اپل)'),
-  fdroid('fdroid', 'F-Droid', 'اف‌دروید');
+  fdroid('fdroid', 'F-Droid', 'اف‌دروید'),
+  apkpure('apkpure', 'APKPure', 'ای‌پی‌کی‌پور'),
+  apkmirror('apkmirror', 'APKMirror', 'ای‌پی‌کی‌میرور');
 
   const StoreId(this.key, this.nameEn, this.nameFa);
 

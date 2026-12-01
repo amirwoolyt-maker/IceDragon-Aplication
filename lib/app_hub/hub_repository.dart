@@ -19,6 +19,7 @@ class HubRepository {
     this.customDownloadPath = '',
     this.defaultSortMode = AppSortMode.nameAsc,
     this.geminiApiKey = '',
+    this.aiProviderId = 'gemini',
   }) : categories = categories ?? [...defaultAppCategories],
        appCategories = appCategories ?? {},
        collections = collections ?? [...defaultAppCollections],
@@ -40,6 +41,7 @@ class HubRepository {
 
   /// Kept in memory only; stored securely on Android via Keystore AES-GCM.
   String geminiApiKey;
+  String aiProviderId;
 
   /// Populated transiently if an older plaintext JSON had `gemini_api_key`,
   /// so [HubController] can migrate it to Android Keystore and wipe disk JSON.
@@ -142,6 +144,9 @@ class HubRepository {
       if (raw['boost_before_launch'] case final bool b) {
         repo.boostBeforeLaunch = b;
       }
+      if (raw['ai_provider'] case final String ap when ap.trim().isNotEmpty) {
+        repo.aiProviderId = ap.trim();
+      }
       if (raw['gemini_api_key'] case final String k when k.trim().isNotEmpty) {
         repo.legacyMigratedGeminiKey = k.trim();
       }
@@ -181,6 +186,7 @@ class HubRepository {
           'custom_download_path': customDownloadPath,
           'default_sort_mode': defaultSortMode.key,
           'boost_before_launch': boostBeforeLaunch,
+          'ai_provider': aiProviderId,
         }),
       );
     } on FileSystemException {

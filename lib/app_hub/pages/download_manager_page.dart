@@ -34,6 +34,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   Timer? _poller;
   bool _loading = true;
   bool _adding = false;
+  int _section = 0; // 0 = IDM/ABDM, 1 = Telegram TDownloader
   String? _lastSharedText;
 
   @override
@@ -248,6 +249,30 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 28),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: SegmentedButton<int>(
+                  segments: [
+                    ButtonSegment<int>(
+                      value: 0,
+                      icon: const Icon(Icons.bolt_rounded, size: 18),
+                      label: Text(s.tr('IDM / ABDM', 'دانلودر حرفه‌ای')),
+                    ),
+                    ButtonSegment<int>(
+                      value: 1,
+                      icon: const Icon(Icons.telegram_rounded, size: 18),
+                      label: Text(s.tr('Telegram', 'تلگرام (نامحدود)')),
+                    ),
+                  ],
+                  selected: {_section},
+                  onSelectionChanged: (sel) =>
+                      setState(() => _section = sel.first),
+                ),
+              ),
+              if (_section == 1) ...[
+                TelegramTdPanel(dark: dark, formatBytes: _formatBytes),
+                const SizedBox(height: 60),
+              ] else ...[
               GlassCard(
                 dark: dark,
                 accentColor: DarkGlassPalette.cyan,
@@ -443,8 +468,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   ),
                   const SizedBox(height: 8),
                 ],
-              const SizedBox(height: 12),
-              TelegramTdPanel(dark: dark, formatBytes: _formatBytes),
+              ],
               const SizedBox(height: 60),
             ],
           ),

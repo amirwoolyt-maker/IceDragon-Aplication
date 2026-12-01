@@ -289,24 +289,27 @@ class ChunkedDownloader(private val context: Context) {
     private fun probeUrl(startUrl: String): ProbeResult {
         var current = startUrl
         for (hop in 0 until 8) {
-            val conn = openSingleHop(current, method = "HEAD", rangeHeader = null)
             try {
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location") ?: break
-                    current = URL(URL(current), loc).toString()
-                    continue
+                val conn = openSingleHop(current, method = "HEAD", rangeHeader = null)
+                try {
+                    val code = conn.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location") ?: break
+                        current = URL(URL(current), loc).toString()
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        return probeWithGet(current)
+                    }
+                    val length = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                    val acceptRanges = conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                    val dispName = parseContentDisposition(conn.getHeaderField("Content-Disposition"))
+                    return ProbeResult(current, length, acceptRanges, dispName)
+                } finally {
+                    conn.disconnect()
                 }
-                if (code == 405 || code == 403 || code == 400) {
-                    // Fallback to GET with Range: bytes=0-0 for servers that reject HEAD
-                    return probeWithGet(current)
-                }
-                val length = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
-                val acceptRanges = conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                val dispName = parseContentDisposition(conn.getHeaderField("Content-Disposition"))
-                return ProbeResult(current, length, acceptRanges, dispName)
-            } finally {
-                conn.disconnect()
+            } catch (_: Exception) {
+                return probeWithGet(current)
             }
         }
         return probeWithGet(current)
@@ -315,23 +318,27 @@ class ChunkedDownloader(private val context: Context) {
     private fun probeWithGet(startUrl: String): ProbeResult {
         var current = startUrl
         for (hop in 0 until 8) {
-            val conn = openSingleHop(current, method = "GET", rangeHeader = "bytes=0-0")
             try {
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location") ?: break
-                    current = URL(URL(current), loc).toString()
-                    continue
+                val conn = openSingleHop(current, method = "GET", rangeHeader = "bytes=0-0")
+                try {
+                    val code = conn.responseCode
+                    if (code in listOf(301, 302, 303, 307, 308)) {
+                        val loc = conn.getHeaderField("Location") ?: break
+                        current = URL(URL(current), loc).toString()
+                        continue
+                    }
+                    val contentRange = conn.getHeaderField("Content-Range")
+                    val totalFromRange = contentRange?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                    val length = if (totalFromRange > 0L) totalFromRange else (conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L)
+                    val acceptRanges = code == HttpURLConnection.HTTP_PARTIAL ||
+                        conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                    val dispName = parseContentDisposition(conn.getHeaderField("Content-Disposition"))
+                    return ProbeResult(current, length, acceptRanges, dispName)
+                } finally {
+                    conn.disconnect()
                 }
-                val contentRange = conn.getHeaderField("Content-Range")
-                val totalFromRange = contentRange?.substringAfterLast('/')?.toLongOrNull() ?: -1L
-                val length = if (totalFromRange > 0L) totalFromRange else (conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L)
-                val acceptRanges = code == HttpURLConnection.HTTP_PARTIAL ||
-                    conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                val dispName = parseContentDisposition(conn.getHeaderField("Content-Disposition"))
-                return ProbeResult(current, length, acceptRanges, dispName)
-            } finally {
-                conn.disconnect()
+            } catch (_: Exception) {
+                return ProbeResult(current, -1L, false, "")
             }
         }
         return ProbeResult(current, -1L, false, "")

@@ -102,8 +102,16 @@ class TelegramTdManager(private val context: Context) {
         return getState()
     }
 
-    fun sendPhone(phone: String): String? = runSend {
-        TdApi.SetAuthenticationPhoneNumber(phone.trim(), null)
+    fun sendPhone(phone: String): String? {
+        var normalized = phone.trim().replace(Regex("[\\s\\-()]"), "")
+        if (normalized.startsWith("09") && normalized.length == 11) {
+            normalized = "+98" + normalized.substring(1)
+        } else if (normalized.startsWith("989") && normalized.length == 12) {
+            normalized = "+$normalized"
+        }
+        return runSend {
+            TdApi.SetAuthenticationPhoneNumber(normalized, null)
+        }
     }
 
     fun sendCode(code: String): String? = runSend {
@@ -184,7 +192,10 @@ class TelegramTdManager(private val context: Context) {
     private fun <T : TdApi.Object> runSend(build: () -> TdApi.Function<T>): String? {
         val c = client ?: return "TDLib client is not started"
         return try {
-            runBlocking(Dispatchers.IO) { c.send(build()) }
+            runBlocking(Dispatchers.IO) {
+                c.awaitInit()
+                c.send(build())
+            }
             null
         } catch (t: Throwable) {
             t.message ?: "Request failed"

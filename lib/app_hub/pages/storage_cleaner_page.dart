@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../hub_controller.dart';
 import '../hub_models.dart';
@@ -19,10 +22,12 @@ class StorageBreakdownChartCard extends StatelessWidget {
     super.key,
     required this.hub,
     this.compact = false,
+    this.showRing = false,
   });
 
   final HubController hub;
   final bool compact;
+  final bool showRing;
 
   static const Color colorPhotos = Color(0xFF38BDF8); // Cyan / Sky
   static const Color colorVideos = Color(0xFFF43F5E); // Rose / Ruby
@@ -109,6 +114,98 @@ class StorageBreakdownChartCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
+          if (showRing && !compact && b.totalBytes > 0) ...[
+            SizedBox(
+              height: 104,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: CustomPaint(
+                      painter: _StorageRingPainter(
+                        breakdown: b,
+                        dark: dark,
+                      ),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '$usedPct%',
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                color: DarkGlassPalette.cyan,
+                              ),
+                            ),
+                            Text(
+                              s.storageUsedLabel,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 10,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _MiniStatRow(
+                          color: colorVideos,
+                          label: s.categoryVideos,
+                          bytes: b.videosBytes,
+                        ),
+                        const SizedBox(height: 3),
+                        _MiniStatRow(
+                          color: colorPhotos,
+                          label: s.categoryPhotos,
+                          bytes: b.imagesBytes,
+                        ),
+                        const SizedBox(height: 3),
+                        _MiniStatRow(
+                          color: colorApps,
+                          label: s.categoryApps,
+                          bytes: b.appsBytes,
+                        ),
+                        const SizedBox(height: 3),
+                        _MiniStatRow(
+                          color: colorDocs,
+                          label: s.categoryDocuments,
+                          bytes: b.documentsBytes,
+                        ),
+                        const SizedBox(height: 4),
+                        InkWell(
+                          onTap: () async {
+                            await AppHubPlatformChannel.requestMediaPermissions();
+                            await hub.refreshStorageBreakdown();
+                          },
+                          child: Text(
+                            s.tr(
+                              'Grant media access & refresh',
+                              'اجازه دسترسی و بروزرسانی آمار',
+                            ),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: DarkGlassPalette.cyan,
+                              decoration: TextDecoration.underline,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+
           // Proportional Multi-Segment Progress Bar
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
@@ -159,7 +256,7 @@ class StorageBreakdownChartCard extends StatelessWidget {
             ),
           ),
 
-          if (!compact) ...[
+          if (!compact && b.totalBytes > 0) ...[
             const SizedBox(height: 14),
             // Categories Breakdown Legend & Quick Navigation Grid
             Wrap(
@@ -353,6 +450,9 @@ class _StorageCleanerPageState extends State<StorageCleanerPage> {
 
   Future<void> _loadFiles() async {
     setState(() => _loading = true);
+    if (Platform.isAndroid) {
+      unawaited(AppHubPlatformChannel.requestMediaPermissions());
+    }
     final catStr = switch (_category) {
       StorageViewCategory.large => 'large',
       StorageViewCategory.videos => 'videos',
@@ -1153,4 +1253,97 @@ class PositionBar extends StatelessWidget {
       child: child,
     );
   }
+}
+
+class _MiniStatRow extends StatelessWidget {
+  const _MiniStatRow({
+    required this.color,
+    required this.label,
+    required this.bytes,
+  });
+
+  final Color color;
+  final String label;
+  final int bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall,
+          ),
+        ),
+        Text(
+          bytes > 0 ? formatStorageBytes(bytes) : '0 B',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StorageRingPainter extends CustomPainter {
+  _StorageRingPainter({required this.breakdown, required this.dark});
+
+  final StorageBreakdown breakdown;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) / 2 - 10;
+    const strokeWidth = 14.0;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    final bgPaint = Paint()
+      ..color = dark
+          ? Colors.white.withValues(alpha: 0.10)
+          : Colors.black.withValues(alpha: 0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    canvas.drawCircle(center, radius, bgPaint);
+
+    final total = breakdown.totalBytes > 0 ? breakdown.totalBytes.toDouble() : 1.0;
+    final segments = <(int, Color)>[
+      (breakdown.videosBytes, StorageBreakdownChartCard.colorVideos),
+      (breakdown.imagesBytes, StorageBreakdownChartCard.colorPhotos),
+      (breakdown.appsBytes, StorageBreakdownChartCard.colorApps),
+      (breakdown.documentsBytes, StorageBreakdownChartCard.colorDocs),
+      (breakdown.audioBytes, StorageBreakdownChartCard.colorAudio),
+      (breakdown.otherBytes, StorageBreakdownChartCard.colorOther),
+    ];
+
+    var startAngle = -math.pi / 2;
+    for (final (bytes, color) in segments) {
+      if (bytes <= 0) continue;
+      final sweep = (bytes / total) * (2 * math.pi);
+      if (sweep < 0.01) continue;
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, startAngle, sweep, false, paint);
+      startAngle += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StorageRingPainter old) =>
+      old.breakdown != breakdown || old.dark != dark;
 }

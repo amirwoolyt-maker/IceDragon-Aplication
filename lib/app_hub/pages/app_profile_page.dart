@@ -538,6 +538,10 @@ class _AppProfilePageState extends State<AppProfilePage> {
                               'https://apps.apple.com/app/id${Uri.encodeComponent(widget.packageName)}',
                             StoreId.fdroid =>
                               'https://f-droid.org/packages/${Uri.encodeComponent(widget.packageName)}/',
+                            StoreId.apkpure =>
+                              'https://apkpure.com/search?q=${Uri.encodeComponent(widget.packageName)}',
+                            StoreId.apkmirror =>
+                              'https://www.apkmirror.com/?post_type=app_release&searchtype=app&s=${Uri.encodeComponent(widget.packageName)}',
                           },
                         ),
                         child: Text(store.label(fa: s.isFa)),

@@ -17,6 +17,102 @@ class AiRecommendationResult {
   final bool usedGemini;
 }
 
+/// Top 10 AI providers supported by Omnix Assistant.
+class AiProviderSpec {
+  const AiProviderSpec({
+    required this.id,
+    required this.label,
+    required this.endpoint,
+    required this.model,
+    required this.keyHint,
+  });
+
+  final String id;
+  final String label;
+  final String endpoint;
+  final String model;
+  final String keyHint;
+}
+
+const List<AiProviderSpec> supportedAiProviders = [
+  AiProviderSpec(
+    id: 'gemini',
+    label: 'Google Gemini (2.5 Flash)',
+    endpoint:
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+    model: 'gemini-2.5-flash',
+    keyHint: 'AIza...',
+  ),
+  AiProviderSpec(
+    id: 'openai',
+    label: 'OpenAI (GPT-4o Mini)',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    model: 'gpt-4o-mini',
+    keyHint: 'sk-...',
+  ),
+  AiProviderSpec(
+    id: 'anthropic',
+    label: 'Anthropic (Claude 3.5 Haiku)',
+    endpoint: 'https://api.anthropic.com/v1/messages',
+    model: 'claude-3-5-haiku-latest',
+    keyHint: 'sk-ant-...',
+  ),
+  AiProviderSpec(
+    id: 'grok',
+    label: 'xAI (Grok 3 Mini)',
+    endpoint: 'https://api.x.ai/v1/chat/completions',
+    model: 'grok-3-mini',
+    keyHint: 'xai-...',
+  ),
+  AiProviderSpec(
+    id: 'deepseek',
+    label: 'DeepSeek (V3 Chat)',
+    endpoint: 'https://api.deepseek.com/chat/completions',
+    model: 'deepseek-chat',
+    keyHint: 'sk-...',
+  ),
+  AiProviderSpec(
+    id: 'mistral',
+    label: 'Mistral AI (Small)',
+    endpoint: 'https://api.mistral.ai/v1/chat/completions',
+    model: 'mistral-small-latest',
+    keyHint: '...',
+  ),
+  AiProviderSpec(
+    id: 'groq',
+    label: 'Groq (Llama 3.3 70B)',
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    model: 'llama-3.3-70b-versatile',
+    keyHint: 'gsk_...',
+  ),
+  AiProviderSpec(
+    id: 'openrouter',
+    label: 'OpenRouter (Multi-Model)',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    model: 'google/gemini-2.5-flash',
+    keyHint: 'sk-or-...',
+  ),
+  AiProviderSpec(
+    id: 'perplexity',
+    label: 'Perplexity (Sonar)',
+    endpoint: 'https://api.perplexity.ai/chat/completions',
+    model: 'sonar',
+    keyHint: 'pplx-...',
+  ),
+  AiProviderSpec(
+    id: 'cohere',
+    label: 'Cohere (Command R+)',
+    endpoint: 'https://api.cohere.com/compatibility/v1/chat/completions',
+    model: 'command-r-plus',
+    keyHint: '...',
+  ),
+];
+
+AiProviderSpec aiProviderById(String id) => supportedAiProviders.firstWhere(
+  (p) => p.id == id,
+  orElse: () => supportedAiProviders.first,
+);
+
 class _RoleRule {
   const _RoleRule(this.key, this.en, this.fa, this.keywords);
   final String key;
@@ -406,6 +502,7 @@ class AppIntelligence {
     required DeviceEnvironment device,
     required bool fa,
     String geminiApiKey = '',
+    String aiProviderId = 'gemini',
     String? proxyAddress,
   }) async {
     final trimmed = userNeed.trim();
@@ -438,13 +535,22 @@ class AppIntelligence {
     var suggestedPackages = <String>[];
 
     if (geminiApiKey.trim().isNotEmpty) {
-      final gemini = await _askGemini(
-        userNeed: trimmed,
-        device: device,
-        fa: fa,
-        apiKey: geminiApiKey.trim(),
-        proxyAddress: proxyAddress,
-      );
+      final gemini = aiProviderId == 'gemini'
+          ? await _askGemini(
+              userNeed: trimmed,
+              device: device,
+              fa: fa,
+              apiKey: geminiApiKey.trim(),
+              proxyAddress: proxyAddress,
+            )
+          : await _askGenericProvider(
+              provider: aiProviderById(aiProviderId),
+              userNeed: trimmed,
+              device: device,
+              fa: fa,
+              apiKey: geminiApiKey.trim(),
+              proxyAddress: proxyAddress,
+            );
       if (gemini != null) {
         usedGemini = true;
         if (gemini.summary.isNotEmpty) aiSummary = gemini.summary;
@@ -612,6 +718,93 @@ class AppIntelligence {
       final text = (parts.first as Map<String, Object?>?)?['text'] as String?;
       if (text == null || text.isEmpty) return null;
       final parsed = jsonDecode(text);
+      if (parsed is! Map<String, Object?>) return null;
+      return _GeminiAdvice(
+        summary: '${parsed['summary'] ?? ''}',
+        searchQuery: '${parsed['search_query'] ?? ''}',
+        packages: [
+          for (final p in (parsed['packages'] as List<Object?>? ?? const []))
+            '$p',
+        ],
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<_GeminiAdvice?> _askGenericProvider({
+    required AiProviderSpec provider,
+    required String userNeed,
+    required DeviceEnvironment device,
+    required bool fa,
+    required String apiKey,
+    String? proxyAddress,
+  }) async {
+    final client = _clientFactory()
+      ..connectionTimeout = const Duration(seconds: 12);
+    if (proxyAddress != null && proxyAddress.trim().isNotEmpty) {
+      final p = proxyAddress.trim();
+      client.findProxy = (_) => 'PROXY $p; DIRECT';
+    }
+    try {
+      final uri = Uri.parse(provider.endpoint);
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 15));
+      req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      if (provider.id == 'anthropic') {
+        req.headers
+          ..set('x-api-key', apiKey)
+          ..set('anthropic-version', '2023-06-01');
+      } else {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $apiKey');
+      }
+      final langLabel = fa ? 'Persian (Farsi)' : 'English';
+      final prompt =
+          'User needs an Android app: "$userNeed". Device: Android ${device.androidRelease} (API ${device.sdkInt}). '
+          'Respond ONLY in valid JSON with keys: "summary" (short helpful explanation in $langLabel), '
+          '"search_query" (short English Google Play search query), '
+          '"packages" (array of up to 4 real Android package IDs like "com.niksoftware.snapseed").';
+      final payload = provider.id == 'anthropic'
+          ? {
+              'model': provider.model,
+              'max_tokens': 512,
+              'messages': [
+                {'role': 'user', 'content': prompt},
+              ],
+            }
+          : {
+              'model': provider.model,
+              'temperature': 0.2,
+              'messages': [
+                {'role': 'user', 'content': prompt},
+              ],
+            };
+      req.add(utf8.encode(jsonEncode(payload)));
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final outer = jsonDecode(body);
+      if (outer is! Map<String, Object?>) return null;
+      String? rawText;
+      if (provider.id == 'anthropic') {
+        final content = outer['content'];
+        if (content is List && content.isNotEmpty) {
+          rawText = (content.first as Map<String, Object?>?)?['text'] as String?;
+        }
+      } else {
+        final choices = outer['choices'];
+        if (choices is List && choices.isNotEmpty) {
+          final msg = (choices.first as Map<String, Object?>?)?['message'] as Map<String, Object?>?;
+          rawText = msg?['content'] as String?;
+        }
+      }
+      if (rawText == null || rawText.trim().isEmpty) return null;
+      final cleaned = rawText
+          .replaceFirst(RegExp(r'^```json\s*', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'```$'), '')
+          .trim();
+      final parsed = jsonDecode(cleaned);
       if (parsed is! Map<String, Object?>) return null;
       return _GeminiAdvice(
         summary: '${parsed['summary'] ?? ''}',

@@ -589,6 +589,7 @@ class HubController extends ChangeNotifier {
         device: device,
         fa: fa,
         geminiApiKey: repo.geminiApiKey,
+        aiProviderId: repo.aiProviderId,
         proxyAddress: activeProxyAddress,
       );
     } catch (e) {
@@ -689,10 +690,23 @@ class HubController extends ChangeNotifier {
     await repo.save();
   }
 
+  Future<void> setAiProvider(String providerId) async {
+    final next = providerId.trim().isEmpty ? 'gemini' : providerId.trim();
+    if (repo.aiProviderId == next) return;
+    repo.aiProviderId = next;
+    final secretName = next == 'gemini' ? 'gemini_api_key' : 'ai_key_$next';
+    repo.geminiApiKey = await platform.readSecret(secretName);
+    notifyListeners();
+    await repo.save();
+  }
+
   Future<void> setGeminiApiKey(String key) async {
     final trimmed = key.trim();
     repo.geminiApiKey = trimmed;
     notifyListeners();
-    await platform.saveSecret('gemini_api_key', trimmed);
+    final secretName = repo.aiProviderId == 'gemini'
+        ? 'gemini_api_key'
+        : 'ai_key_${repo.aiProviderId}';
+    await platform.saveSecret(secretName, trimmed);
   }
 }

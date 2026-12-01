@@ -134,6 +134,8 @@ Color storeColor(StoreId store) => switch (store) {
   StoreId.myket => const Color(0xFF00B4D8),
   StoreId.appStore => const Color(0xFF007AFF),
   StoreId.fdroid => const Color(0xFF3F88C5),
+  StoreId.apkpure => const Color(0xFF24CD77),
+  StoreId.apkmirror => const Color(0xFFFF8B14),
 };
 
 /// Compact store badge pill (`Google Play`, `Cafe Bazaar`, `Myket`, `App Store`, `F-Droid`).
