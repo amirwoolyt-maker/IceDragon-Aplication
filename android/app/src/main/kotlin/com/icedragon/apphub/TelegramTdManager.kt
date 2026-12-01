@@ -175,7 +175,7 @@ class TelegramTdManager(private val context: Context) {
     fun resendCode(): String? {
         lastError = ""
         return runSend(timeoutMs = 20_000L) {
-            TdApi.ResendAuthenticationCode()
+            TdApi.ResendAuthenticationCode(TdApi.ResendCodeReasonUserRequest())
         }
     }
 
@@ -250,7 +250,11 @@ class TelegramTdManager(private val context: Context) {
 
         val proxyType = buildProxyType(type, username, password, secret)
         return runSend(timeoutMs = 12_000L) {
-            TdApi.AddProxy(server.trim(), port, true, proxyType)
+            TdApi.AddProxy(
+                TdApi.Proxy(server.trim(), port, proxyType),
+                true,
+                "",
+            )
         }
     }
 
@@ -264,7 +268,13 @@ class TelegramTdManager(private val context: Context) {
         val secret = prefs.getString(KEY_PROXY_SECRET, "").orEmpty()
         runCatching {
             tdClient.awaitInit()
-            tdClient.send(TdApi.AddProxy(server, port, true, buildProxyType(type, user, pass, secret)))
+            tdClient.send(
+                TdApi.AddProxy(
+                    TdApi.Proxy(server, port, buildProxyType(type, user, pass, secret)),
+                    true,
+                    "",
+                ),
+            )
         }
     }
 
