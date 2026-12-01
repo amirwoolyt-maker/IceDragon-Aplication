@@ -31,27 +31,33 @@ class TelegramTdManager(private val context: Context) {
     @Volatile private var authState: String = "unconfigured"
     @Volatile private var lastError: String = ""
     @Volatile private var meName: String = ""
-    @Volatile private var savedChatId: Long = 0L
+    @Volatile private var targetChatId: Long = 0L
 
     private val fileStates = ConcurrentHashMap<Int, TdApi.File>()
     private val requestedNames = ConcurrentHashMap<Int, String>()
     private val exportedUris = ConcurrentHashMap<Int, String>()
 
     init {
-        val savedId = prefs.getInt(KEY_API_ID, 0)
-        val savedHash = prefs.getString(KEY_API_HASH, "").orEmpty()
+        val buildId = BuildConfig.TELEGRAM_API_ID
+        val buildHash = BuildConfig.TELEGRAM_API_HASH
+        val savedId = if (buildId > 0) buildId else prefs.getInt(KEY_API_ID, 0)
+        val savedHash = if (buildHash.isNotBlank()) buildHash else prefs.getString(KEY_API_HASH, "").orEmpty()
         if (savedId > 0 && savedHash.isNotBlank()) {
             start(savedId, savedHash)
         }
     }
 
-    fun getState(): Map<String, Any?> = mapOf(
-        "authState" to authState,
-        "error" to lastError,
-        "meName" to meName,
-        "hasCredentials" to (prefs.getInt(KEY_API_ID, 0) > 0 && !prefs.getString(KEY_API_HASH, "").isNullOrBlank()),
-        "apiId" to prefs.getInt(KEY_API_ID, 0),
-    )
+    fun getState(): Map<String, Any?> {
+        val hasBuildCreds = BuildConfig.TELEGRAM_API_ID > 0 && BuildConfig.TELEGRAM_API_HASH.isNotBlank()
+        val hasSavedCreds = prefs.getInt(KEY_API_ID, 0) > 0 && !prefs.getString(KEY_API_HASH, "").isNullOrBlank()
+        return mapOf(
+            "authState" to authState,
+            "error" to lastError,
+            "meName" to meName,
+            "hasCredentials" to (hasBuildCreds || hasSavedCreds),
+            "apiId" to (if (hasBuildCreds) BuildConfig.TELEGRAM_API_ID else prefs.getInt(KEY_API_ID, 0)),
+        )
+    }
 
     @Synchronized
     fun start(apiId: Int, apiHash: String): Map<String, Any?> {
@@ -113,7 +119,7 @@ class TelegramTdManager(private val context: Context) {
         return runCatching {
             runBlocking(Dispatchers.IO) { c.send(TdApi.LogOut()) }
             meName = ""
-            savedChatId = 0L
+            targetChatId = 0L
             true
         }.getOrDefault(false)
     }
@@ -123,18 +129,22 @@ class TelegramTdManager(private val context: Context) {
         if (authState != "ready") return emptyList()
         return runCatching {
             runBlocking(Dispatchers.IO) {
-                if (savedChatId == 0L) {
+                if (meName.isBlank()) {
                     val me = c.send(TdApi.GetMe()) as? TdApi.User
                     if (me != null) {
-                        savedChatId = me.id
                         meName = listOf(me.firstName, me.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                        if (targetChatId == 0L) targetChatId = me.id
                     }
                 }
-                if (savedChatId == 0L) return@runBlocking emptyList()
+                val botChat = runCatching {
+                    c.send(TdApi.SearchPublicChat(BOT_USERNAME)) as? TdApi.Chat
+                }.getOrNull()
+                if (botChat != null) {
+                    targetChatId = botChat.id
+                }
+                if (targetChatId == 0L) return@runBlocking emptyList()
 
-                // Ensure chat exists in TDLib cache before requesting history
-                runCatching { c.send(TdApi.CreatePrivateChat(savedChatId, false)) }
-                val history = c.send(TdApi.GetChatHistory(savedChatId, 0L, 0, 40, false)) as? TdApi.Messages
+                val history = c.send(TdApi.GetChatHistory(targetChatId, 0L, 0, 40, false)) as? TdApi.Messages
                     ?: return@runBlocking emptyList()
 
                 history.messages.mapNotNull { msg -> extractMediaItem(msg) }
@@ -191,7 +201,7 @@ class TelegramTdManager(private val context: Context) {
                     runCatching {
                         val me = client?.send(TdApi.GetMe()) as? TdApi.User
                         if (me != null) {
-                            savedChatId = me.id
+                            targetChatId = me.id
                             meName = listOf(me.firstName, me.lastName).filter { it.isNotBlank() }.joinToString(" ")
                         }
                     }
@@ -304,5 +314,6 @@ class TelegramTdManager(private val context: Context) {
         private const val PREFS_NAME = "icedragon_tdlib_prefs"
         private const val KEY_API_ID = "api_id"
         private const val KEY_API_HASH = "api_hash"
+        private const val BOT_USERNAME = "Omnixapp_bot"
     }
 }

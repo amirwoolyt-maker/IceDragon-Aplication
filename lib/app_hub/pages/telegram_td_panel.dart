@@ -200,12 +200,12 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
           Text(
             isReady
                 ? s.tr(
-                    'Connected${_meName.isNotEmpty ? ' as $_meName' : ''}. Forward any file to Saved Messages in Telegram and download it here with no 20 MB limit.',
-                    'متصل شد${_meName.isNotEmpty ? ' ($_meName)' : ''}. هر فایلی را در تلگرام به Saved Messages فوروارد کنید تا اینجا بدون محدودیت ۲۰ مگابایت دانلود شود.',
+                    'Connected${_meName.isNotEmpty ? ' as $_meName' : ''}. Forward any file to @Omnixapp_bot in Telegram and download it here with no 20 MB limit.',
+                    'متصل شد${_meName.isNotEmpty ? ' ($_meName)' : ''}. هر فایلی را در تلگرام به @Omnixapp_bot فوروارد کنید تا اینجا بدون محدودیت ۲۰ مگابایت دانلود شود.',
                   )
                 : s.tr(
-                    'Sign in once with your Telegram API ID & Hash (from my.telegram.org) to download Saved Messages files up to 2–4 GB directly.',
-                    'یک بار با API ID و API Hash خودتان وارد شوید تا فایل‌های Saved Messages را مستقیم و بدون محدودیت حجم دانلود کنید.',
+                    'Sign in once with your Telegram account to download @Omnixapp_bot files up to 2–4 GB directly.',
+                    'یک بار با اکانت تلگرام خودتان وارد شوید تا فایل‌های @Omnixapp_bot را مستقیم و بدون محدودیت حجم دانلود کنید.',
                   ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
@@ -312,8 +312,8 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   s.tr(
-                    'No media files found in Saved Messages yet.',
-                    'هنوز فایل یا رسانه‌ای در Saved Messages پیدا نشد.',
+                    'No media files found in @Omnixapp_bot yet.',
+                    'هنوز فایلی در چت @Omnixapp_bot پیدا نشد.',
                   ),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,

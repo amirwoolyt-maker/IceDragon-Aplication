@@ -37,6 +37,15 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        val tgApiId = System.getenv("TELEGRAM_API_ID")?.toIntOrNull() ?: 0
+        val tgApiHash = System.getenv("TELEGRAM_API_HASH")?.trim().orEmpty()
+        buildConfigField("int", "TELEGRAM_API_ID", tgApiId.toString())
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$tgApiHash\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
