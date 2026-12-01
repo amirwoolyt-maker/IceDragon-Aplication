@@ -181,11 +181,11 @@ class TelegramTdManager(private val context: Context) {
         return true
     }
 
-    private fun runSend(build: () -> TdApi.Function<out TdApi.Object>): String? {
+    private fun <T : TdApi.Object> runSend(build: () -> TdApi.Function<T>): String? {
         val c = client ?: return "TDLib client is not started"
         return try {
-            val res = runBlocking(Dispatchers.IO) { c.send(build()) }
-            if (res is TdApi.Error) res.message else null
+            runBlocking(Dispatchers.IO) { c.send(build()) }
+            null
         } catch (t: Throwable) {
             t.message ?: "Request failed"
         }
