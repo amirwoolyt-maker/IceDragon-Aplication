@@ -46,6 +46,7 @@ abstract class HubPlatform {
     String locationType, {
     String customPath = '',
   });
+  Future<bool> setDownloadConcurrency(bool unlimited);
 }
 
 class AndroidHubPlatform implements HubPlatform {
@@ -171,6 +172,10 @@ class AndroidHubPlatform implements HubPlatform {
         locationType,
         customPath: customPath,
       );
+
+  @override
+  Future<bool> setDownloadConcurrency(bool unlimited) =>
+      AppHubPlatformChannel.setDownloadConcurrency(unlimited);
 }
 
 /// Shared state controller for App Manager, Multi-Store Hub, Phone Assistant,
@@ -244,6 +249,7 @@ class HubController extends ChangeNotifier {
       r.downloadLocation.key,
       customPath: r.customDownloadPath,
     );
+    await platform.setDownloadConcurrency(r.unlimitedConcurrentDownloads);
     await refreshInstalledApps();
   }
 
@@ -726,6 +732,13 @@ class HubController extends ChangeNotifier {
       type.key,
       customPath: repo.customDownloadPath,
     );
+    notifyListeners();
+    await repo.save();
+  }
+
+  Future<void> setUnlimitedConcurrentDownloads(bool unlimited) async {
+    repo.unlimitedConcurrentDownloads = unlimited;
+    await platform.setDownloadConcurrency(unlimited);
     notifyListeners();
     await repo.save();
   }

@@ -14,6 +14,7 @@ String _categoryLabel(HubStrings s, String cat) => switch (cat) {
   'audio' => s.tr('Music', 'موزیک'),
   'archive' => s.tr('Archive', 'فشرده'),
   'document' => s.tr('Docs', 'اسناد'),
+  'photo' => s.tr('Photo', 'تصویر'),
   'other' => s.tr('Other', 'سایر'),
   _ => cat,
 };
@@ -153,12 +154,12 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
       if (mapped.isNotEmpty) _proxies = mapped;
       _statusBanner = bestPing > 0
           ? s.tr(
-              'Best proxy selected (${bestPing}ms)',
-              'بهترین پروکسی با پینگ $bestPing میلی‌ثانیه فعال شد',
+              'Verified proxy active (${bestPing}ms)',
+              'پروکسی متصل به تلگرام با پینگ $bestPing میلی‌ثانیه فعال شد',
             )
           : s.tr(
-              'No reachable proxy responded',
-              'هیچ‌یک از پروکسی‌ها پاسخ ندادند',
+              'No proxy connected to Telegram DCs. Try another proxy or use VPN direct mode.',
+              'هیچ پروکسی نتوانست به سرور تلگرام وصل شود. پروکسی دیگری تست کنید یا از حالت VPN مستقیم استفاده کنید.',
             );
     });
     widget.onChanged?.call();
@@ -367,8 +368,7 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
                   ),
                 ),
               ),
-              if (!_manualMode)
-                TextButton(
+                OutlinedButton.icon(
                   onPressed: _busy
                       ? null
                       : () async {
@@ -379,10 +379,21 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
                             port: 0,
                           );
                           await _loadProxies();
-                          if (mounted) setState(() => _busy = false);
+                          if (mounted) {
+                            setState(() {
+                              _busy = false;
+                              _statusBanner = s.tr(
+                                'Direct / VPN mode enabled (all proxies disabled)',
+                                'حالت مستقیم / VPN فعال شد (همه پروکسی‌ها خاموش شدند)',
+                              );
+                            });
+                          }
                           widget.onChanged?.call();
                         },
-                  child: Text(s.tr('Disable all', 'غیرفعال')),
+                  icon: const Icon(Icons.vpn_key_off_rounded, size: 16),
+                  label: Text(
+                    s.tr('Direct / VPN Mode', 'خاموش (حالت VPN)'),
+                  ),
                 ),
             ],
           ),
@@ -422,8 +433,11 @@ class _ProxyRowTile extends StatelessWidget {
     final type = '${entry['type'] ?? 'socks5'}'.toUpperCase();
     final pingMs = (entry['pingMs'] as num?)?.toInt() ?? 0;
     final enabled = entry['enabled'] == true;
+    final verified = entry['verified'] == true;
     final pingColor = pingMs > 0
-        ? (pingMs < 250 ? DarkGlassPalette.mint : DarkGlassPalette.amber)
+        ? (verified
+              ? (pingMs < 350 ? DarkGlassPalette.mint : DarkGlassPalette.amber)
+              : DarkGlassPalette.amber)
         : (pingMs < 0 ? DarkGlassPalette.coral : DarkGlassPalette.purple);
 
     return Container(
@@ -472,7 +486,9 @@ class _ProxyRowTile extends StatelessWidget {
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),
               child: IcePillBadge(
-                text: pingMs > 0 ? '${pingMs}ms' : 'Timeout',
+                text: pingMs > 0
+                    ? (verified ? '${pingMs}ms ✓' : '${pingMs}ms (TCP)')
+                    : 'Timeout',
                 color: pingColor,
               ),
             ),
@@ -527,6 +543,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   final Set<int> _selectedIds = {};
 
   Timer? _poller;
+  DateTime? _pollBoostUntil;
   String _authState = 'unconfigured';
   String _connState = 'connecting';
   String _error = '';
@@ -629,10 +646,12 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   Future<void> _pollTick() async {
     if (!mounted || _busy) return;
     final hasActive = _files.any((f) => f['isDownloading'] == true);
-    if (_authState == 'ready' && !hasActive) {
+    final boostActive =
+        _pollBoostUntil != null && DateTime.now().isBefore(_pollBoostUntil!);
+    if (_authState == 'ready' && !hasActive && !boostActive) {
       return;
     }
-    await _refreshState(refreshFiles: hasActive);
+    await _refreshState(refreshFiles: hasActive || boostActive);
   }
 
   void _updateSpeeds(List<Map<Object?, Object?>> list) {
@@ -783,6 +802,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     );
     ctrl.dispose();
     if (chosen == null || chosen.isEmpty) return;
+    _pollBoostUntil = DateTime.now().add(const Duration(seconds: 12));
     await AppHubPlatformChannel.tgDownloadFile(fileId, chosen);
     await _refreshState(refreshFiles: true);
   }
@@ -1493,6 +1513,9 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                   onPressed: _selectedIds.isEmpty
                       ? null
                       : () async {
+                          _pollBoostUntil = DateTime.now().add(
+                            const Duration(seconds: 12),
+                          );
                           for (final f in visible) {
                             final id = (f['fileId'] as num?)?.toInt() ?? 0;
                             if (_selectedIds.contains(id)) {
@@ -1606,6 +1629,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
       'video' => Icons.videocam_rounded,
       'audio' => Icons.music_note_rounded,
       'archive' => Icons.folder_zip_rounded,
+      'photo' => Icons.image_rounded,
       _ => Icons.insert_drive_file_rounded,
     };
 
@@ -1733,6 +1757,9 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                     IconButton.filledTonal(
                       tooltip: s.tr('Download', 'دانلود'),
                       onPressed: () async {
+                        _pollBoostUntil = DateTime.now().add(
+                          const Duration(seconds: 12),
+                        );
                         await AppHubPlatformChannel.tgDownloadFile(
                           fileId,
                           name,

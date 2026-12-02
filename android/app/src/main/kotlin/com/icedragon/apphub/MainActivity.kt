@@ -79,10 +79,9 @@ class MainActivity : FlutterActivity() {
                     maybeRequestNotificationPermission()
                     val url = call.argument<String>("url") ?: ""
                     val title = call.argument<String>("title") ?: ""
-                    val connections = call.argument<Number>("connections")?.toInt() ?: 4
+                    val connections = call.argument<Number>("connections")?.toInt() ?: 8
                     val category = call.argument<String>("category") ?: ""
-                    val proxySpec = call.argument<String>("proxySpec") ?: ""
-                    result.success(chunkedDownloader.enqueue(url, title, connections, category, proxySpec))
+                    result.success(chunkedDownloader.enqueue(url, title, connections, category))
                 }
                 "downloadEnqueueSystem" -> {
                     val url = call.argument<String>("url") ?: ""
@@ -94,6 +93,21 @@ class MainActivity : FlutterActivity() {
                     val customPath = call.argument<String>("customPath") ?: ""
                     DownloadStorageHelper.saveStoragePreference(this, locationType, customPath)
                     result.success(true)
+                }
+                "setDownloadConcurrency" -> {
+                    val unlimited = call.argument<Boolean>("unlimited") == true
+                    chunkedDownloader.setUnlimitedConcurrency(unlimited)
+                    result.success(true)
+                }
+                "openBatteryOptimizationSettings" -> {
+                    val ok = runCatching {
+                        startActivity(
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        true
+                    }.getOrDefault(false)
+                    result.success(ok)
                 }
                 "downloadRename" -> {
                     val id = call.argument<Number>("id")?.toLong() ?: -1L
@@ -409,11 +423,14 @@ class MainActivity : FlutterActivity() {
                     DownloadManager.STATUS_SUCCESSFUL -> "completed"
                     else -> "failed"
                 }
+                val itemUrl = if (uriCol >= 0) cursor.getString(uriCol).orEmpty() else ""
+                val itemTitle = if (titleCol >= 0) cursor.getString(titleCol).orEmpty() else ""
                 output.add(mapOf(
                     "id" to if (idCol >= 0) cursor.getLong(idCol) else -1L,
-                    "url" to if (uriCol >= 0) cursor.getString(uriCol).orEmpty() else "",
-                    "title" to if (titleCol >= 0) cursor.getString(titleCol).orEmpty() else "",
+                    "url" to itemUrl,
+                    "title" to itemTitle,
                     "status" to statusName,
+                    "category" to DownloadStorageHelper.autoCategory(itemTitle, "", itemUrl),
                     "reason" to if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
                     "reasonText" to downloadReasonText(
                         status,

@@ -17,6 +17,7 @@ class HubRepository {
     this.boostBeforeLaunch = true,
     this.downloadLocation = DownloadLocationType.recommended,
     this.customDownloadPath = '',
+    this.unlimitedConcurrentDownloads = false,
     this.defaultSortMode = AppSortMode.nameAsc,
     this.geminiApiKey = '',
     this.aiProviderId = 'gemini',
@@ -38,6 +39,7 @@ class HubRepository {
   bool boostBeforeLaunch;
   DownloadLocationType downloadLocation;
   String customDownloadPath;
+  bool unlimitedConcurrentDownloads;
   AppSortMode defaultSortMode;
 
   /// Kept in memory only; stored securely on Android via Keystore AES-GCM.
@@ -140,6 +142,9 @@ class HubRepository {
       if (raw['custom_download_path'] case final String cdp) {
         repo.customDownloadPath = cdp.trim();
       }
+      if (raw['unlimited_concurrent_downloads'] case final bool ucd) {
+        repo.unlimitedConcurrentDownloads = ucd;
+      }
       if (raw['default_sort_mode'] case final String sm) {
         repo.defaultSortMode = AppSortMode.fromKey(sm);
       }
@@ -189,6 +194,7 @@ class HubRepository {
           },
           'download_location': downloadLocation.key,
           'custom_download_path': customDownloadPath,
+          'unlimited_concurrent_downloads': unlimitedConcurrentDownloads,
           'default_sort_mode': defaultSortMode.key,
           'boost_before_launch': boostBeforeLaunch,
           'ai_provider': aiProviderId,

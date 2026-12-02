@@ -4,18 +4,14 @@ import android.content.Context
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
-import java.io.RandomAccessFile
-import java.net.Authenticator
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.net.PasswordAuthentication
-import java.net.Proxy
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -26,15 +22,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Multi-connection ABDM / IDM style HTTP/HTTPS downloader with:
- * - Auto https:// normalization + GitHub /blob/ -> /raw/ rewriting
- * - GET-first probe + full fallback to single-stream (works on AWS S3, GitHub Releases, etc.)
- * - <meta http-equiv="refresh"> auto-follow & HTML asset grabber (clickable direct file links)
- * - Auto-categorization (apk, video, audio, archive, document, other) + custom category
- * - Rename before & after queueing / completion
- * - Optional HTTP / SOCKS5 proxy support per-task
- * - Persistent Foreground Service + WakeLock so downloads never drop in background
- * - Delete task + wipe partial/exported files completely from storage
+ * High-speed ABDM / IDM style multi-stream HTTP/HTTPS downloader with:
+ * - FIFO queue strictly capped at 3 concurrent downloads by default (configurable in Settings)
+ * - Automatic optimal multi-stream threading (up to 12 connections for large Range files)
+ * - 128 KB stream reads + 512 KB buffered disk writes + single-pass MediaStore chunk export
+ * - Auto https:// normalization, GitHub /blob/ -> /raw/, GET-first probe (S3/GitHub compatible)
+ * - HTML <meta refresh> + clickable direct asset link extractor
+ * - Accurate auto-categorization (APK, Video, Music, Archive, Docs) & real storage rename/delete
+ * - Background Foreground Service + WakeLock sync
  */
 class ChunkedDownloader(private val context: Context) {
 
@@ -50,9 +45,9 @@ class ChunkedDownloader(private val context: Context) {
         var reason: String,
         var mediaMimeType: String,
         var category: String = "other",
+        var userLockedCategory: Boolean = false,
         var speedBps: Long = 0L,
         var discoveredLinksJson: String = "",
-        var proxySpec: String = "",
         val cancelFlag: AtomicBoolean = AtomicBoolean(false),
         val pauseFlag: AtomicBoolean = AtomicBoolean(false),
     ) {
@@ -80,7 +75,6 @@ class ChunkedDownloader(private val context: Context) {
             "category" to category,
             "speedBps" to speedBps,
             "discoveredLinksJson" to discoveredLinksJson,
-            "proxySpec" to proxySpec,
         )
 
         fun toJson(): JSONObject = JSONObject().apply {
@@ -95,32 +89,49 @@ class ChunkedDownloader(private val context: Context) {
             put("reason", reason)
             put("mediaMimeType", mediaMimeType)
             put("category", category)
+            put("userLockedCategory", userLockedCategory)
             put("discoveredLinksJson", discoveredLinksJson)
-            put("proxySpec", proxySpec)
         }
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val tasks = ConcurrentHashMap<Long, TaskState>()
+    private val queueLock = Any()
+    private val fifoPendingIds = ArrayDeque<Long>()
     private val nextId = AtomicLong(1_000_000L)
     private val coordinatorPool = Executors.newCachedThreadPool()
 
+    @Volatile
+    private var unlimitedConcurrency: Boolean = prefs.getBoolean(KEY_UNLIMITED_CONCURRENCY, false)
+
     init {
+        System.setProperty("http.maxConnections", "32")
         loadPersistedTasks()
     }
+
+    fun setUnlimitedConcurrency(unlimited: Boolean) {
+        unlimitedConcurrency = unlimited
+        prefs.edit().putBoolean(KEY_UNLIMITED_CONCURRENCY, unlimited).apply()
+        dispatchQueue()
+    }
+
+    fun isUnlimitedConcurrency(): Boolean = unlimitedConcurrency
+
+    fun maxConcurrentLimit(): Int = if (unlimitedConcurrency) UNLIMITED_CONCURRENT else DEFAULT_CONCURRENT_LIMIT
 
     fun enqueue(
         rawUrl: String,
         rawTitle: String,
-        connections: Int = DEFAULT_CONNECTIONS,
+        connections: Int = OPTIMAL_CONNECTIONS,
         category: String = "",
-        proxySpec: String = "",
     ): Long? {
         val uri = normalizeUri(rawUrl) ?: return null
         val id = nextId.incrementAndGet()
         val guessed = sanitizeFileName(rawTitle.ifBlank { guessNameFromUri(uri) })
-        val resolvedCat = category.trim().ifBlank {
-            DownloadStorageHelper.autoCategory(guessed)
+        val explicitCat = category.trim()
+        val mime = DownloadStorageHelper.guessMime(guessed)
+        val resolvedCat = explicitCat.ifBlank {
+            DownloadStorageHelper.autoCategory(guessed, mime, uri.toString())
         }
         val task = TaskState(
             id = id,
@@ -132,14 +143,16 @@ class ChunkedDownloader(private val context: Context) {
             connections = connections.coerceIn(1, MAX_CONNECTIONS),
             localUri = "",
             reason = "",
-            mediaMimeType = DownloadStorageHelper.guessMime(guessed),
+            mediaMimeType = mime,
             category = resolvedCat,
-            proxySpec = proxySpec.trim(),
+            userLockedCategory = explicitCat.isNotEmpty(),
         )
         tasks[id] = task
+        synchronized(queueLock) {
+            fifoPendingIds.addLast(id)
+        }
         persistTasks()
-        syncForeground()
-        coordinatorPool.execute { runDownload(task) }
+        dispatchQueue()
         return id
     }
 
@@ -149,17 +162,23 @@ class ChunkedDownloader(private val context: Context) {
     fun pause(id: Long): Boolean {
         val task = tasks[id] ?: return false
         task.pauseFlag.set(true)
+        synchronized(queueLock) {
+            fifoPendingIds.remove(id)
+        }
         if (task.status == STATUS_RUNNING || task.status == STATUS_PENDING) {
             task.status = STATUS_PAUSED
             task.speedBps = 0L
             persistTasks()
-            syncForeground()
+            dispatchQueue()
         }
         return true
     }
 
     fun pauseAll(): Int {
         var count = 0
+        synchronized(queueLock) {
+            fifoPendingIds.clear()
+        }
         for (task in tasks.values) {
             if (task.status == STATUS_RUNNING || task.status == STATUS_PENDING) {
                 task.pauseFlag.set(true)
@@ -177,16 +196,22 @@ class ChunkedDownloader(private val context: Context) {
 
     fun resume(id: Long): Boolean {
         val task = tasks[id] ?: return false
-        if (task.status == STATUS_RUNNING || task.status == STATUS_SUCCESSFUL) return false
+        if (task.status == STATUS_RUNNING || task.status == STATUS_PENDING || task.status == STATUS_SUCCESSFUL) {
+            return false
+        }
         task.cancelFlag.set(false)
         task.pauseFlag.set(false)
         task.reason = ""
         task.discoveredLinksJson = ""
         task.speedBps = 0L
         task.status = STATUS_PENDING
+        synchronized(queueLock) {
+            if (!fifoPendingIds.contains(id)) {
+                fifoPendingIds.addLast(id)
+            }
+        }
         persistTasks()
-        syncForeground()
-        coordinatorPool.execute { runDownload(task) }
+        dispatchQueue()
         return true
     }
 
@@ -203,34 +228,42 @@ class ChunkedDownloader(private val context: Context) {
     fun cancel(id: Long): Boolean {
         val task = tasks[id] ?: return false
         task.cancelFlag.set(true)
+        synchronized(queueLock) {
+            fifoPendingIds.remove(id)
+        }
         task.status = STATUS_FAILED
         task.speedBps = 0L
         task.reason = "Canceled"
         cleanupTempFiles(id)
         persistTasks()
-        syncForeground()
+        dispatchQueue()
         return true
     }
 
     fun forget(id: Long): Boolean {
         val task = tasks.remove(id) ?: return false
         task.cancelFlag.set(true)
+        synchronized(queueLock) {
+            fifoPendingIds.remove(id)
+        }
         cleanupTempFiles(id)
         persistTasks()
-        syncForeground()
+        dispatchQueue()
         return true
     }
 
-    /** Removes task from queue AND wipes partial chunks / completed file from storage. */
     fun deleteWithFile(id: Long): Boolean {
         val task = tasks.remove(id) ?: return false
         task.cancelFlag.set(true)
+        synchronized(queueLock) {
+            fifoPendingIds.remove(id)
+        }
         cleanupTempFiles(id)
         if (task.localUri.isNotBlank()) {
             DownloadStorageHelper.deleteStoredFile(context, task.localUri)
         }
         persistTasks()
-        syncForeground()
+        dispatchQueue()
         return true
     }
 
@@ -239,39 +272,19 @@ class ChunkedDownloader(private val context: Context) {
         var clean = sanitizeFileName(newTitleRaw)
         if (clean.isBlank()) return false
 
-        // Preserve original file extension when user enters name without extension.
         val oldExt = task.title.substringAfterLast('.', "")
         if (oldExt.isNotBlank() && !clean.contains('.')) {
             clean = "$clean.$oldExt"
         }
 
-        // If already downloaded on filesystem or MediaStore, rename the stored file too.
         if (task.status == STATUS_SUCCESSFUL && task.localUri.isNotBlank()) {
-            runCatching {
-                val uri = Uri.parse(task.localUri)
-                if (uri.scheme == "file" && uri.path != null) {
-                    val oldFile = File(uri.path!!)
-                    if (oldFile.exists()) {
-                        val dest = DownloadStorageHelper.uniqueFile(oldFile.parentFile!!, clean)
-                        if (oldFile.renameTo(dest)) {
-                            task.localUri = Uri.fromFile(dest).toString()
-                        }
-                    }
-                } else if (uri.scheme == "content" &&
-                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
-                ) {
-                    val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, clean)
-                    }
-                    context.contentResolver.update(uri, values, null, null)
-                }
-            }
+            task.localUri = DownloadStorageHelper.renameExportedFile(context, task.localUri, clean)
         }
 
         task.title = clean
         task.mediaMimeType = DownloadStorageHelper.guessMime(clean)
-        if (task.category.isBlank() || task.category == DownloadStorageHelper.autoCategory(task.title)) {
-            task.category = DownloadStorageHelper.autoCategory(clean, task.mediaMimeType)
+        if (!task.userLockedCategory || task.category == "other") {
+            task.category = DownloadStorageHelper.autoCategory(clean, task.mediaMimeType, task.url)
         }
         persistTasks()
         return true
@@ -280,18 +293,44 @@ class ChunkedDownloader(private val context: Context) {
     fun setCategory(id: Long, category: String): Boolean {
         val task = tasks[id] ?: return false
         task.category = category.trim().ifBlank { "other" }
+        task.userLockedCategory = true
         persistTasks()
         return true
     }
 
+    private fun dispatchQueue() {
+        val toStart = mutableListOf<TaskState>()
+        synchronized(queueLock) {
+            var activeRunning = tasks.values.count { it.status == STATUS_RUNNING }
+            val limit = maxConcurrentLimit()
+            while (activeRunning < limit && fifoPendingIds.isNotEmpty()) {
+                val nextTaskId = fifoPendingIds.removeFirst()
+                val task = tasks[nextTaskId] ?: continue
+                if (task.status != STATUS_PENDING || task.cancelFlag.get() || task.pauseFlag.get()) continue
+                task.status = STATUS_RUNNING
+                task.reason = ""
+                activeRunning++
+                toStart.add(task)
+            }
+        }
+        if (toStart.isNotEmpty()) {
+            persistTasks()
+        }
+        syncForeground()
+        for (task in toStart) {
+            coordinatorPool.execute {
+                try {
+                    runDownload(task)
+                } finally {
+                    dispatchQueue()
+                }
+            }
+        }
+    }
+
     private fun runDownload(task: TaskState) {
         try {
-            task.status = STATUS_RUNNING
-            task.reason = ""
-            persistTasks()
-            syncForeground()
-
-            val probe = probeUrl(task.url, task.proxySpec)
+            val probe = probeUrl(task.url)
 
             if (probe.htmlLinksJson.isNotBlank()) {
                 task.status = STATUS_FAILED
@@ -316,7 +355,6 @@ class ChunkedDownloader(private val context: Context) {
             if (isGenericName(task.title) && probe.suggestedFileName.isNotBlank()) {
                 task.title = sanitizeFileName(probe.suggestedFileName)
             } else {
-                // Keep user custom filename, but adopt server extension if custom title had none.
                 val srvExt = probe.suggestedFileName.substringAfterLast('.', "")
                 if (srvExt.isNotBlank() && !task.title.contains('.')) {
                     task.title = sanitizeFileName("${task.title}.$srvExt")
@@ -327,8 +365,12 @@ class ChunkedDownloader(private val context: Context) {
             } else {
                 task.mediaMimeType = DownloadStorageHelper.guessMime(task.title)
             }
-            if (task.category == "other" || task.category.isBlank()) {
-                task.category = DownloadStorageHelper.autoCategory(task.title, task.mediaMimeType)
+            if (!task.userLockedCategory) {
+                task.category = DownloadStorageHelper.autoCategory(
+                    task.title,
+                    task.mediaMimeType,
+                    probe.finalUrl,
+                )
             }
             if (probe.contentLength > 0) {
                 task.totalBytes = probe.contentLength
@@ -337,21 +379,26 @@ class ChunkedDownloader(private val context: Context) {
             syncForeground()
 
             val tempDir = workDir()
-            val assembledFile = File(tempDir, "task_${task.id}.part")
-
-            val useChunked = probe.acceptsRanges &&
-                probe.contentLength > CHUNK_THRESHOLD &&
-                task.connections > 1
-
-            var completed = if (useChunked) {
-                runCatching { downloadChunked(task, probe, assembledFile) }.getOrElse { false }
-            } else {
-                false
+            val optimalThreads = when {
+                !probe.acceptsRanges || probe.contentLength <= CHUNK_THRESHOLD -> 1
+                probe.contentLength >= 64L * 1024L * 1024L -> 12
+                else -> 8
             }
+            task.connections = optimalThreads
 
-            // Automatic single-stream fallback when multi-chunk is paused/failed or unsupported.
-            if (!completed && !task.pauseFlag.get() && !task.cancelFlag.get()) {
-                completed = downloadSingle(task, probe, assembledFile)
+            if (optimalThreads > 1) {
+                val chunkParts = runCatching { downloadChunked(task, probe, tempDir) }.getOrNull()
+                if (chunkParts != null && !task.pauseFlag.get() && !task.cancelFlag.get()) {
+                    val finalUri = DownloadStorageHelper.exportChunkFiles(
+                        context = context,
+                        sources = chunkParts,
+                        fileName = task.title,
+                        mime = task.mediaMimeType,
+                    )
+                    cleanupTempFiles(task.id)
+                    finishSuccess(task, finalUri)
+                    return
+                }
             }
 
             if (task.cancelFlag.get()) {
@@ -367,7 +414,23 @@ class ChunkedDownloader(private val context: Context) {
                 return
             }
 
-            if (!completed || !assembledFile.exists() || assembledFile.length() <= 0L) {
+            // Single-stream fallback (or direct single-stream for non-Range / small files).
+            val assembledFile = File(tempDir, "task_${task.id}.part")
+            val singleOk = downloadSingle(task, probe, assembledFile)
+
+            if (task.cancelFlag.get()) {
+                cleanupTempFiles(task.id)
+                task.speedBps = 0L
+                return
+            }
+            if (task.pauseFlag.get()) {
+                task.status = STATUS_PAUSED
+                task.speedBps = 0L
+                persistTasks()
+                syncForeground()
+                return
+            }
+            if (!singleOk || !assembledFile.exists() || assembledFile.length() <= 0L) {
                 task.status = STATUS_FAILED
                 task.speedBps = 0L
                 if (task.reason.isBlank()) {
@@ -385,13 +448,7 @@ class ChunkedDownloader(private val context: Context) {
                 mime = task.mediaMimeType,
             )
             cleanupTempFiles(task.id)
-            task.localUri = finalUri
-            task.totalBytes = max(task.totalBytes, task.downloadedBytes)
-            task.speedBps = 0L
-            task.status = STATUS_SUCCESSFUL
-            task.reason = ""
-            persistTasks()
-            syncForeground()
+            finishSuccess(task, finalUri)
         } catch (t: Throwable) {
             if (!task.pauseFlag.get() && !task.cancelFlag.get()) {
                 task.status = STATUS_FAILED
@@ -403,18 +460,27 @@ class ChunkedDownloader(private val context: Context) {
         }
     }
 
+    private fun finishSuccess(task: TaskState, finalUri: String) {
+        task.localUri = finalUri
+        task.totalBytes = max(task.totalBytes, task.downloadedBytes)
+        task.speedBps = 0L
+        task.status = STATUS_SUCCESSFUL
+        task.reason = ""
+        persistTasks()
+        syncForeground()
+    }
+
     private fun downloadChunked(
         task: TaskState,
         probe: ProbeResult,
-        assembledFile: File,
-    ): Boolean {
+        tempDir: File,
+    ): List<File>? {
         val total = probe.contentLength
         val count = task.connections.coerceIn(2, MAX_CONNECTIONS)
         val chunkSize = total / count
         val bytesDone = AtomicLong(0L)
         val failedFlag = AtomicBoolean(false)
         val latch = CountDownLatch(count)
-        val tempDir = workDir()
 
         val parts = (0 until count).map { idx ->
             val start = idx * chunkSize
@@ -423,7 +489,6 @@ class ChunkedDownloader(private val context: Context) {
             Triple(idx, start..end, partFile)
         }
 
-        // Pre-seed already downloaded bytes when resuming a chunked transfer.
         for ((_, range, partFile) in parts) {
             if (partFile.exists()) {
                 val expected = (range.last - range.first) + 1
@@ -445,22 +510,23 @@ class ChunkedDownloader(private val context: Context) {
                         probe.finalUrl,
                         "bytes=$currentStart-${range.last}",
                         probe.cookies,
-                        task.proxySpec,
                     )
                     try {
                         val code = conn.responseCode
                         if (code !in 200..299 && code != 206) {
                             throw IllegalStateException("HTTP $code")
                         }
-                        RandomAccessFile(partFile, "rw").use { raf ->
-                            raf.seek(already)
+                        BufferedOutputStream(
+                            FileOutputStream(partFile, already > 0L),
+                            CHUNK_WRITE_BUFFER,
+                        ).use { bos ->
                             conn.inputStream.use { input ->
                                 val buf = ByteArray(BUFFER_SIZE)
                                 var lastSync = 0L
                                 while (!task.cancelFlag.get() && !task.pauseFlag.get()) {
                                     val read = input.read(buf)
                                     if (read == -1) break
-                                    raf.write(buf, 0, read)
+                                    bos.write(buf, 0, read)
                                     val totalNow = bytesDone.addAndGet(read.toLong())
                                     task.downloadedBytes = totalNow
                                     val now = System.currentTimeMillis()
@@ -471,6 +537,7 @@ class ChunkedDownloader(private val context: Context) {
                                     }
                                 }
                             }
+                            bos.flush()
                         }
                     } finally {
                         conn.disconnect()
@@ -490,21 +557,16 @@ class ChunkedDownloader(private val context: Context) {
         workerPool.shutdownNow()
 
         if (task.cancelFlag.get() || task.pauseFlag.get() || failedFlag.get()) {
-            return false
+            return null
         }
 
-        // Merge verified chunks sequentially.
-        assembledFile.outputStream().use { out ->
-            for ((_, range, partFile) in parts) {
-                val expected = (range.last - range.first) + 1
-                if (!partFile.exists() || partFile.length() != expected) {
-                    return false
-                }
-                partFile.inputStream().use { input -> input.copyTo(out, BUFFER_SIZE) }
+        for ((_, range, partFile) in parts) {
+            val expected = (range.last - range.first) + 1
+            if (!partFile.exists() || partFile.length() != expected) {
+                return null
             }
         }
-        parts.forEach { it.third.delete() }
-        return true
+        return parts.map { it.third }
     }
 
     private fun downloadSingle(
@@ -517,13 +579,12 @@ class ChunkedDownloader(private val context: Context) {
             probe.finalUrl,
             if (existing > 0L && probe.acceptsRanges) "bytes=$existing-" else null,
             probe.cookies,
-            task.proxySpec,
         )
         var code = conn.responseCode
         if (code == 416 || (code in 400..499 && existing > 0L)) {
             conn.disconnect()
             if (assembledFile.exists()) assembledFile.delete()
-            conn = openConnection(probe.finalUrl, null, probe.cookies, task.proxySpec)
+            conn = openConnection(probe.finalUrl, null, probe.cookies)
             code = conn.responseCode
         }
 
@@ -563,27 +624,34 @@ class ChunkedDownloader(private val context: Context) {
         val speedTracker = SpeedMeter(task, offset)
 
         try {
-            RandomAccessFile(assembledFile, "rw").use { raf ->
-                if (append) raf.seek(offset)
+            BufferedOutputStream(
+                FileOutputStream(assembledFile, append),
+                CHUNK_WRITE_BUFFER,
+            ).use { bos ->
                 conn.inputStream.use { input ->
                     val buf = ByteArray(BUFFER_SIZE)
                     var done = offset
-                    var lastPersist = 0L
+                    var lastFgsSync = 0L
+                    var lastPersist = System.currentTimeMillis()
                     while (!task.cancelFlag.get() && !task.pauseFlag.get()) {
                         val read = input.read(buf)
                         if (read == -1) break
-                        raf.write(buf, 0, read)
+                        bos.write(buf, 0, read)
                         done += read
                         task.downloadedBytes = done
                         val now = System.currentTimeMillis()
-                        if (now - lastPersist > 450L) {
-                            lastPersist = now
+                        if (now - lastFgsSync > 350L) {
+                            lastFgsSync = now
                             speedTracker.sample(done)
-                            persistTasks()
                             syncForeground()
+                        }
+                        if (now - lastPersist > 5_000L) {
+                            lastPersist = now
+                            persistTasks()
                         }
                     }
                 }
+                bos.flush()
             }
         } finally {
             conn.disconnect()
@@ -602,21 +670,20 @@ class ChunkedDownloader(private val context: Context) {
         val error: String? = null,
     )
 
-    private fun probeUrl(startUrl: String, proxySpec: String, depth: Int = 0): ProbeResult {
+    private fun probeUrl(startUrl: String, depth: Int = 0): ProbeResult {
         if (depth > 3) {
             return ProbeResult(startUrl, -1L, false, "", "", "", error = "Too many HTML redirects")
         }
 
         val cookies = StringBuilder()
 
-        // Try GET Range 0-0 first so servers that reject HEAD (GitHub S3 presigned URLs, PHP scripts, etc.) work cleanly.
-        var conn = openConnection(startUrl, "bytes=0-0", cookies.toString(), proxySpec, "GET", cookies)
+        // Try GET Range 0-0 first so servers rejecting HEAD (S3 presigned URLs, GitHub Releases) work.
+        var conn = openConnection(startUrl, "bytes=0-0", cookies.toString(), "GET", cookies)
         var code = conn.responseCode
 
         if (code in 400..499 || code == 501) {
             conn.disconnect()
-            // Retry clean GET without Range header (CDNs/reverse proxies sometimes reject Range).
-            conn = openConnection(startUrl, null, cookies.toString(), proxySpec, "GET", cookies)
+            conn = openConnection(startUrl, null, cookies.toString(), "GET", cookies)
             code = conn.responseCode
         }
 
@@ -649,10 +716,9 @@ class ChunkedDownloader(private val context: Context) {
             }.getOrDefault("")
             conn.disconnect()
 
-            // Auto-follow <meta http-equiv="refresh" content="...;url=...">
             val metaTarget = extractMetaRefreshUrl(finalUrl, html)
             if (!metaTarget.isNullOrBlank() && metaTarget != finalUrl) {
-                return probeUrl(metaTarget, proxySpec, depth + 1)
+                return probeUrl(metaTarget, depth + 1)
             }
 
             val linksJson = extractDownloadableLinksFromHtml(finalUrl, html)
@@ -736,14 +802,13 @@ class ChunkedDownloader(private val context: Context) {
         startUrl: String,
         rangeHeader: String?,
         initialCookies: String,
-        proxySpec: String,
         method: String = "GET",
         cookieSink: StringBuilder? = null,
     ): HttpURLConnection {
         var current = startUrl
         val cookieJar = StringBuilder(initialCookies)
         for (hop in 0 until 12) {
-            val conn = openSingleHop(current, method, rangeHeader, cookieJar.toString(), proxySpec)
+            val conn = openSingleHop(current, method, rangeHeader, cookieJar.toString())
             collectCookies(conn, cookieJar)
             if (cookieSink != null) {
                 cookieSink.setLength(0)
@@ -767,15 +832,12 @@ class ChunkedDownloader(private val context: Context) {
         method: String,
         rangeHeader: String?,
         cookies: String,
-        proxySpec: String,
     ): HttpURLConnection {
         val urlObj = URL(targetUrl)
-        val javaProxy = parseJavaProxy(proxySpec)
-        val conn = (if (javaProxy != null) urlObj.openConnection(javaProxy) else urlObj.openConnection())
-            as HttpURLConnection
+        val conn = urlObj.openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.instanceFollowRedirects = false
-        conn.connectTimeout = 25_000
+        conn.connectTimeout = 20_000
         conn.readTimeout = 40_000
         conn.useCaches = false
         conn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
@@ -785,34 +847,6 @@ class ChunkedDownloader(private val context: Context) {
         if (cookies.isNotBlank()) conn.setRequestProperty("Cookie", cookies)
         if (!rangeHeader.isNullOrBlank()) conn.setRequestProperty("Range", rangeHeader)
         return conn
-    }
-
-    private fun parseJavaProxy(spec: String): Proxy? {
-        if (spec.isBlank()) return null
-        val uri = runCatching { URI(if ("://" in spec) spec else "socks5://$spec") }.getOrNull() ?: return null
-        val host = uri.host ?: return null
-        val port = if (uri.port > 0) uri.port else return null
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val type = when {
-            scheme.startsWith("socks") -> Proxy.Type.SOCKS
-            scheme.startsWith("http") -> Proxy.Type.HTTP
-            else -> return null
-        }
-        val userInfo = uri.userInfo
-        if (!userInfo.isNullOrBlank()) {
-            val parts = userInfo.split(':', limit = 2)
-            val user = URLDecoder.decode(parts[0], "UTF-8")
-            val pass = if (parts.size > 1) URLDecoder.decode(parts[1], "UTF-8") else ""
-            Authenticator.setDefault(object : Authenticator() {
-                override fun getPasswordAuthentication(): PasswordAuthentication? {
-                    if (requestingHost.equals(host, ignoreCase = true) && requestingPort == port) {
-                        return PasswordAuthentication(user, pass.toCharArray())
-                    }
-                    return null
-                }
-            })
-        }
-        return Proxy(type, InetSocketAddress(host, port))
     }
 
     private fun collectCookies(conn: HttpURLConnection, jar: StringBuilder) {
@@ -852,7 +886,7 @@ class ChunkedDownloader(private val context: Context) {
             DownloadForegroundService.updateSource(context, "http", 0)
             return
         }
-        val first = active.first()
+        val first = active.firstOrNull { it.status == STATUS_RUNNING } ?: active.first()
         val pct = if (first.totalBytes > 0L) {
             ((first.downloadedBytes * 100L) / first.totalBytes).toInt().coerceIn(0, 100)
         } else {
@@ -875,7 +909,6 @@ class ChunkedDownloader(private val context: Context) {
         if (!trimmed.contains("://")) {
             trimmed = if (trimmed.contains('.')) "https://$trimmed" else return null
         }
-        // Automatically rewrite GitHub /blob/ links to direct /raw/ download URLs.
         if (trimmed.contains("github.com/", ignoreCase = true) && trimmed.contains("/blob/")) {
             trimmed = trimmed.replaceFirst("/blob/", "/raw/")
         }
@@ -916,9 +949,9 @@ class ChunkedDownloader(private val context: Context) {
         val raw = t.message ?: t.javaClass.simpleName
         return when {
             raw.contains("Unable to resolve host", ignoreCase = true) ->
-                "DNS / Connection error: host unreachable (try VPN/proxy or check internet)"
+                "DNS / Connection error: host unreachable"
             raw.contains("timed out", ignoreCase = true) ->
-                "Connection timed out — try resuming or enabling proxy"
+                "Connection timed out — try resuming"
             raw.contains("Cleartext", ignoreCase = true) ->
                 "Plain HTTP blocked by Android policy"
             else -> raw
@@ -945,21 +978,28 @@ class ChunkedDownloader(private val context: Context) {
                 if (it == STATUS_RUNNING || it == STATUS_PENDING) STATUS_PAUSED else it
             }
             val title = obj.optString("title", "download")
+            val url = obj.optString("url")
             val mime = obj.optString("mediaMimeType", DownloadStorageHelper.guessMime(title))
+            val savedCat = obj.optString("category", "")
+            val cat = if (savedCat.isNotBlank() && savedCat != "other") {
+                savedCat
+            } else {
+                DownloadStorageHelper.autoCategory(title, mime, url)
+            }
             tasks[id] = TaskState(
                 id = id,
-                url = obj.optString("url"),
+                url = url,
                 title = title,
                 status = status,
                 totalBytes = obj.optLong("totalBytes", -1L),
                 downloadedBytes = obj.optLong("downloadedBytes", 0L),
-                connections = obj.optInt("connections", DEFAULT_CONNECTIONS),
+                connections = obj.optInt("connections", OPTIMAL_CONNECTIONS),
                 localUri = obj.optString("localUri"),
                 reason = obj.optString("reason"),
                 mediaMimeType = mime,
-                category = obj.optString("category", DownloadStorageHelper.autoCategory(title, mime)),
+                category = cat,
+                userLockedCategory = obj.optBoolean("userLockedCategory", false),
                 discoveredLinksJson = obj.optString("discoveredLinksJson"),
-                proxySpec = obj.optString("proxySpec"),
             )
         }
         nextId.set(maxId)
@@ -974,10 +1014,14 @@ class ChunkedDownloader(private val context: Context) {
 
         private const val PREFS_NAME = "icedragon_chunked_downloader"
         private const val TASKS_KEY = "tasks_json"
-        private const val DEFAULT_CONNECTIONS = 4
-        private const val MAX_CONNECTIONS = 16
-        private const val CHUNK_THRESHOLD = 256 * 1024L
-        private const val BUFFER_SIZE = 32 * 1024
+        private const val KEY_UNLIMITED_CONCURRENCY = "unlimited_concurrency"
+        private const val DEFAULT_CONCURRENT_LIMIT = 3
+        private const val UNLIMITED_CONCURRENT = 64
+        private const val OPTIMAL_CONNECTIONS = 8
+        private const val MAX_CONNECTIONS = 12
+        private const val CHUNK_THRESHOLD = 512 * 1024L
+        private const val BUFFER_SIZE = 128 * 1024
+        private const val CHUNK_WRITE_BUFFER = 512 * 1024
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

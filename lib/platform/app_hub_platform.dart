@@ -44,9 +44,8 @@ class AppHubPlatformChannel {
   static Future<int?> enqueueDownload(
     String url, {
     String title = '',
-    int connections = 4,
+    int connections = 8,
     String category = '',
-    String proxySpec = '',
   }) async {
     try {
       return await _channel.invokeMethod<int>('downloadEnqueue', {
@@ -54,12 +53,37 @@ class AppHubPlatformChannel {
         'title': title,
         'connections': connections,
         'category': category,
-        'proxySpec': proxySpec,
       });
     } on MissingPluginException {
       return null;
     } on PlatformException {
       return null;
+    }
+  }
+
+  static Future<bool> setDownloadConcurrency(bool unlimited) async {
+    try {
+      return await _channel.invokeMethod<bool>('setDownloadConcurrency', {
+            'unlimited': unlimited,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> openBatteryOptimizationSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>(
+            'openBatteryOptimizationSettings',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 

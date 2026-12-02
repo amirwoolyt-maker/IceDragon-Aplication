@@ -4,11 +4,11 @@ import 'package:icedragon_app_hub/app_hub/download_task.dart';
 import 'package:icedragon_app_hub/app_hub/pages/download_manager_page.dart';
 
 void main() {
-  test('download task parses native status and computes bounded progress', () {
+  test('download task parses native status, computes bounded progress, and infers apk category', () {
     final task = HubDownloadTask.fromPlatformMap({
       'id': 42,
-      'url': 'https://example.com/file.zip',
-      'title': 'file.zip',
+      'url': 'https://example.com/Omnix.apk?dl=1',
+      'title': 'file.apk',
       'status': 'running',
       'totalBytes': 100,
       'downloadedBytes': 130,
@@ -18,6 +18,14 @@ void main() {
     expect(task.id, 42);
     expect(task.isActive, isTrue);
     expect(task.progress, 1);
+    expect(task.category, 'apk');
+    expect(
+      HubDownloadTask.inferCategory(
+        title: 'CustomName',
+        url: 'https://cdn.site.com/app-release.apk?v=3',
+      ),
+      'apk',
+    );
   });
 
   testWidgets('download manager separates direct ABDM/IDM downloads and Telegram downloader', (
@@ -30,7 +38,8 @@ void main() {
     expect(find.text('Telegram Downloader'), findsOneWidget);
     expect(find.text('Telegram link workflow'), findsNothing);
     expect(find.text('Start download'), findsOneWidget);
-    expect(find.text('4x'), findsOneWidget);
+    expect(find.text('16x'), findsNothing);
+    expect(find.text('Proxy'), findsNothing);
 
     await tester.tap(find.text('Telegram Downloader'));
     await tester.pump();

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../hub_settings.dart';
+import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../app_intelligence.dart';
 import '../hub_controller.dart';
@@ -378,6 +379,87 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                       ],
                     ),
                   ],
+                  const Divider(height: 22),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      s.tr(
+                        'Remove 3-Download Concurrency Limit',
+                        'برداشتن محدودیت ۳ دانلود همزمان',
+                      ),
+                    ),
+                    subtitle: Text(
+                      s.tr(
+                        'By default, at most 3 files download simultaneously so speed stays at maximum. Extras wait in queue.',
+                        'به‌طور پیش‌فرض حداکثر ۳ فایل همزمان دانلود می‌شوند تا نهایت سرعت حفظ شود و بقیه در صف می‌مانند.',
+                      ),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    value: hub.repo.unlimitedConcurrentDownloads,
+                    onChanged: (next) async {
+                      if (!next) {
+                        await hub.setUnlimitedConcurrentDownloads(false);
+                        return;
+                      }
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          icon: Icon(
+                            Icons.warning_amber_rounded,
+                            color: DarkGlassPalette.amber,
+                            size: 32,
+                          ),
+                          title: Text(
+                            s.tr(
+                              'Download Speed Warning',
+                              'هشدار کاهش سرعت دانلود',
+                            ),
+                          ),
+                          content: Text(
+                            s.tr(
+                              'Downloading more than 3 files at the same time splits your bandwidth and reduces speed on every file. It is recommended to keep the 3-file limit enabled.',
+                              'با برداشتن این محدودیت، پهنای‌باند بین چندین فایل تقسیم می‌شود و سرعت دانلود کاهش می‌یابد. پیشنهاد می‌شود این گزینه را تغییر ندهید و روی حداکثر ۳ دانلود همزمان نگه دارید.',
+                            ),
+                          ),
+                          actions: [
+                            FilledButton(
+                              onPressed: () => Navigator.of(ctx).pop(false),
+                              child: Text(
+                                s.tr('Keep Recommended (Max 3)', 'نگهداری حالت پیشنهادی'),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.of(ctx).pop(true),
+                              child: Text(
+                                s.tr('Remove Limit Anyway', 'برداشتن محدودیت'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        await hub.setUnlimitedConcurrentDownloads(true);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: OutlinedButton.icon(
+                      onPressed: () => AppHubPlatformChannel
+                          .openBatteryOptimizationSettings(),
+                      icon: const Icon(
+                        Icons.battery_charging_full_rounded,
+                        size: 17,
+                      ),
+                      label: Text(
+                        s.tr(
+                          'Background Battery Exemption',
+                          'تنظیم باتری پس‌زمینه (ضد قطع شدن)',
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),

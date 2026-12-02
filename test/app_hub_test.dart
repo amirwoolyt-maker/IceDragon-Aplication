@@ -297,6 +297,14 @@ class _FakeHubPlatform implements HubPlatform {
     lastCustomDownloadPath = customPath;
     return true;
   }
+
+  bool lastUnlimitedConcurrency = false;
+
+  @override
+  Future<bool> setDownloadConcurrency(bool unlimited) async {
+    lastUnlimitedConcurrency = unlimited;
+    return true;
+  }
 }
 
 class _StubStoreAggregator extends StoreAggregator {

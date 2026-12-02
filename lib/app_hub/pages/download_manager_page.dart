@@ -44,10 +44,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   bool _loading = false;
   bool _adding = false;
   bool _multiSelect = false;
-  bool _useActiveProxy = false;
-  String _activeProxySpec = '';
   int _section = 0; // 0 = Download Manager, 1 = Telegram Downloader
-  int _connections = 8; // 1, 4, 8, 16
   String _queueFilter = 'all'; // all | active | paused | completed | failed
   String _categoryFilter = 'all';
   String _selectedNewCategory = ''; // '' = Auto
@@ -101,13 +98,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   Future<void> _refresh({bool silent = false}) async {
     if (!silent && mounted) setState(() => _loading = true);
     try {
-      final results = await Future.wait([
-        AppHubPlatformChannel.listDownloads(),
-        AppHubPlatformChannel.tgState(),
-      ]);
+      final raw = await AppHubPlatformChannel.listDownloads();
       if (!mounted) return;
-      final raw = results[0] as List<Map<Object?, Object?>>;
-      final tgState = results[1] as Map<String, dynamic>;
 
       final now = DateTime.now();
       final items = raw.map(HubDownloadTask.fromPlatformMap).toList();
@@ -128,7 +120,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       }
       setState(() {
         _tasks = items;
-        _activeProxySpec = '${tgState['httpProxySpec'] ?? ''}';
         _loading = false;
       });
     } finally {
@@ -170,9 +161,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final id = await AppHubPlatformChannel.enqueueDownload(
       uri.toString(),
       title: (titleOverride ?? _nameController.text).trim(),
-      connections: _connections,
       category: _selectedNewCategory,
-      proxySpec: _useActiveProxy ? _activeProxySpec : '',
     );
     if (!mounted) return;
     setState(() => _adding = false);
@@ -702,57 +691,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              Icon(Icons.hub_rounded, size: 16, color: DarkGlassPalette.cyan),
-              Text(
-                s.tr('Streams:', 'اتصال:'),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              for (final count in [1, 4, 8, 16])
-                ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text('${count}x'),
-                  selected: _connections == count,
-                  onSelected: (_) => setState(() => _connections = count),
-                ),
-              ActionChip(
-                avatar: Icon(
-                  _useActiveProxy
-                      ? Icons.vpn_lock_rounded
-                      : Icons.public_rounded,
-                  size: 15,
-                  color: _useActiveProxy && _activeProxySpec.isNotEmpty
-                      ? DarkGlassPalette.mint
-                      : null,
-                ),
-                label: Text(
-                  _useActiveProxy && _activeProxySpec.isNotEmpty
-                      ? s.tr('Proxy ON', 'پروکسی فعال')
-                      : s.tr('Proxy', 'تنظیم پروکسی'),
-                ),
-                onPressed: () {
-                  if (_activeProxySpec.isNotEmpty) {
-                    setState(() => _useActiveProxy = !_useActiveProxy);
-                  } else {
-                    unawaited(
-                      showMultiProxySheet(
-                        context,
-                        onChanged: () => unawaited(_refresh(silent: true)),
-                      ),
-                    );
-                  }
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: _adding ? null : () => _startDownload(),
             icon: _adding
@@ -1182,13 +1121,6 @@ class _DownloadTile extends StatelessWidget {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            ),
-                          ),
-                          Text(
-                            '${task.connections}x',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: DarkGlassPalette.cyan,
-                              fontWeight: FontWeight.w700,
                             ),
                           ),
                           if (host.isNotEmpty)
