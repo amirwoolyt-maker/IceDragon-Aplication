@@ -17,8 +17,10 @@ import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URL
 import java.net.URLDecoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -471,6 +473,147 @@ class TelegramTdManager(private val context: Context) {
             "bestId" to (bestVerified?.id ?: ""),
             "bestPingMs" to (bestVerified?.pingMs ?: -1L),
         )
+    }
+
+    fun getSavedProxyChannel(): String =
+        prefs.getString(KEY_PROXY_CHANNEL, "") ?: ""
+
+    /**
+     * Fetches proxy links from a public Telegram channel (via TDLib when logged in,
+     * and via https://t.me/s/<channel> as fallback), tests them on the current network,
+     * prunes dead channel proxies, and activates the fastest verified proxy.
+     */
+    fun fetchProxiesFromChannel(rawChannel: String): Map<String, Any?> {
+        val username = normalizeChannelUsername(rawChannel)
+        if (username.isBlank()) {
+            return mapOf(
+                "error" to "نام کانال پروکسی نامعتبر است (مثال: @ProxyMTProto)",
+                "channel" to rawChannel.trim(),
+                "fetchedCount" to 0,
+                "proxies" to listProxies(),
+                "bestId" to "",
+                "bestPingMs" to -1L,
+            )
+        }
+        prefs.edit().putString(KEY_PROXY_CHANNEL, username).apply()
+
+        val foundLinks = LinkedHashSet<String>()
+        val c = client
+        if (c != null && authState == "ready") {
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeout(10_000L) {
+                        val chat = c.send(TdApi.SearchPublicChat(username)) as? TdApi.Chat
+                        if (chat != null) {
+                            val history = c.send(
+                                TdApi.GetChatHistory(chat.id, 0L, 0, 40, false),
+                            ) as? TdApi.Messages
+                            history?.messages?.forEach { msg ->
+                                val mt = msg.content as? TdApi.MessageText ?: return@forEach
+                                extractProxyLinksFromText(mt.text.text, foundLinks)
+                                mt.text.entities?.forEach { entity ->
+                                    val urlEntity = entity.type as? TdApi.TextEntityTypeTextUrl
+                                    if (urlEntity != null) {
+                                        extractProxyLinksFromText(urlEntity.url, foundLinks)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (foundLinks.size < 10) {
+            runCatching {
+                val conn = (URL("https://t.me/s/$username").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+                    )
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    extractProxyLinksFromText(body.replace("&amp;", "&"), foundLinks)
+                }
+                conn.disconnect()
+            }
+        }
+
+        val candidates = foundLinks.take(25)
+        if (candidates.isEmpty()) {
+            return mapOf(
+                "error" to "پروکسی‌ای در کانال @$username پیدا نشد (اگر دسترسی مستقیم بسته است، یک‌بار با VPN یا پس از ورود امتحان کنید)",
+                "channel" to username,
+                "fetchedCount" to 0,
+                "proxies" to listProxies(),
+                "bestId" to "",
+                "bestPingMs" to -1L,
+            )
+        }
+
+        val existingKeys = loadProxyProfiles().map {
+            "${it.server.lowercase()}:${it.port}:${it.type}"
+        }.toSet()
+
+        addProxyLinksBatch(candidates.joinToString("\n"), autoEnableFirst = false)
+
+        val newlyAddedIds = loadProxyProfiles()
+            .filter { "${it.server.lowercase()}:${it.port}:${it.type}" !in existingKeys }
+            .map { it.id }
+            .toSet()
+
+        val testResult = testAndSelectBestProxy()
+
+        // Remove dead newly-fetched channel proxies so the list stays clean.
+        if (newlyAddedIds.isNotEmpty()) {
+            val cleaned = loadProxyProfiles().filterNot {
+                it.id in newlyAddedIds && !it.verified && !it.enabled
+            }
+            saveProxyProfiles(cleaned)
+        }
+
+        val finalProxies = loadProxyProfiles().sortedWith(
+            compareByDescending<ProxyProfile> { it.verified }
+                .thenBy { if (it.pingMs > 0L) it.pingMs else Long.MAX_VALUE },
+        ).map { it.toMap() }
+
+        return mapOf(
+            "error" to null,
+            "channel" to username,
+            "fetchedCount" to candidates.size,
+            "proxies" to finalProxies,
+            "bestId" to (testResult["bestId"] ?: ""),
+            "bestPingMs" to (testResult["bestPingMs"] ?: -1L),
+        )
+    }
+
+    private fun normalizeChannelUsername(raw: String): String {
+        var s = raw.trim()
+        s = s.removePrefix("https://").removePrefix("http://")
+        s = s.removePrefix("t.me/s/").removePrefix("t.me/")
+        s = s.removePrefix("telegram.me/s/").removePrefix("telegram.me/")
+        s = s.trimStart('@')
+        s = s.substringBefore('/').substringBefore('?').substringBefore('#')
+        return s.filter { it.isLetterOrDigit() || it == '_' }
+    }
+
+    private fun extractProxyLinksFromText(raw: String, out: MutableSet<String>) {
+        if (raw.isBlank()) return
+        val regex = Regex(
+            """(?:https?://)?(?:t\.me|telegram\.me)/(?:proxy|socks)\?[^\s"'<>()]+|tg://(?:proxy|socks)\?[^\s"'<>()]+|(?:socks5?|https?)://[^\s"'<>()]+""",
+            RegexOption.IGNORE_CASE,
+        )
+        regex.findAll(raw).forEach { match ->
+            val link = match.value.trimEnd('.', ',', ';', ')', ']')
+            if (parseProxyLink(link) != null) {
+                out.add(link)
+            }
+        }
     }
 
     private suspend fun measureProxyPing(tdClient: TdClient?, p: ProxyProfile): ProxyProfile {
@@ -1044,6 +1187,7 @@ class TelegramTdManager(private val context: Context) {
         private const val KEY_PROXY_PASS = "proxy_pass"
         private const val KEY_PROXY_SECRET = "proxy_secret"
         private const val KEY_PROXIES_JSON = "proxies_json"
+        private const val KEY_PROXY_CHANNEL = "proxy_channel"
         private const val BOT_USERNAME = "Omnixapp_bot"
     }
 }

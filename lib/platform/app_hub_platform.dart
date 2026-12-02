@@ -765,6 +765,35 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<String> tgGetProxyChannel() async {
+    try {
+      return await _channel.invokeMethod<String>('tgGetProxyChannel') ?? '';
+    } on MissingPluginException {
+      return '';
+    } on PlatformException {
+      return '';
+    }
+  }
+
+  static Future<Map<String, dynamic>> tgFetchChannelProxies(
+    String channel,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'tgFetchChannelProxies',
+        {'channel': channel},
+      );
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException catch (e) {
+      return {'error': e.message ?? e.code};
+    }
+  }
+
   static Future<bool> openExternalUrl(String url) async {
     try {
       return await _channel.invokeMethod<bool>('openExternalUrl', {

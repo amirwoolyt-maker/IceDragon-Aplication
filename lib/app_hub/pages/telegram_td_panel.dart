@@ -49,6 +49,7 @@ class MultiProxyPanel extends StatefulWidget {
 }
 
 class _MultiProxyPanelState extends State<MultiProxyPanel> {
+  final _channelCtrl = TextEditingController();
   final _linksCtrl = TextEditingController();
   final _serverCtrl = TextEditingController();
   final _portCtrl = TextEditingController();
@@ -70,6 +71,7 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
 
   @override
   void dispose() {
+    _channelCtrl.dispose();
     _linksCtrl.dispose();
     _serverCtrl.dispose();
     _portCtrl.dispose();
@@ -80,9 +82,66 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
   }
 
   Future<void> _loadProxies() async {
-    final list = await AppHubPlatformChannel.tgListProxies();
+    final results = await Future.wait([
+      AppHubPlatformChannel.tgListProxies(),
+      AppHubPlatformChannel.tgGetProxyChannel(),
+    ]);
     if (!mounted) return;
-    setState(() => _proxies = list);
+    final list = results[0] as List<Map<Object?, Object?>>;
+    final savedChannel = results[1] as String;
+    setState(() {
+      _proxies = list;
+      if (savedChannel.isNotEmpty && _channelCtrl.text.isEmpty) {
+        _channelCtrl.text = '@$savedChannel';
+      }
+    });
+  }
+
+  Future<void> _fetchChannelProxies() async {
+    final s = HubStrings.of(context);
+    final raw = _channelCtrl.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        _statusBanner = s.tr(
+          'Enter a proxy channel username or t.me link (e.g. @ProxyMTProto)',
+          'آیدی یا لینک کانال پروکسی را وارد کنید (مثلاً @ProxyMTProto)',
+        );
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _statusBanner = s.tr(
+        'Fetching & testing channel proxies…',
+        'در حال دریافت پروکسی‌ها از کانال و تست سرعت روی نت شما…',
+      );
+    });
+    final res = await AppHubPlatformChannel.tgFetchChannelProxies(raw);
+    if (!mounted) return;
+    final err = res['error']?.toString();
+    final rawList = (res['proxies'] as List<Object?>?) ?? const [];
+    final mapped = rawList.whereType<Map<Object?, Object?>>().toList();
+    final bestPing = (res['bestPingMs'] as num?)?.toInt() ?? -1;
+    final fetchedCount = (res['fetchedCount'] as num?)?.toInt() ?? 0;
+    final ch = res['channel']?.toString() ?? raw;
+    setState(() {
+      _busy = false;
+      if (mapped.isNotEmpty) _proxies = mapped;
+      if (err != null && err.isNotEmpty) {
+        _statusBanner = err;
+      } else if (bestPing > 0) {
+        _statusBanner = s.tr(
+          'Found $fetchedCount proxies in @$ch — fastest active (${bestPing}ms)',
+          '$fetchedCount پروکسی از @$ch بررسی شد — بهترین پروکسی با پینگ $bestPing میلی‌ثانیه فعال شد',
+        );
+      } else {
+        _statusBanner = s.tr(
+          'Checked $fetchedCount proxies from @$ch, none reached Telegram DCs on current network.',
+          '$fetchedCount پروکسی از @$ch بررسی شد اما هیچ‌کدام به سرور تلگرام وصل نشدند.',
+        );
+      }
+    });
+    widget.onChanged?.call();
   }
 
   Future<void> _addLinks({bool autoTest = true}) async {
@@ -216,6 +275,36 @@ class _MultiProxyPanelState extends State<MultiProxyPanel> {
         ),
         const SizedBox(height: 8),
         if (!_manualMode) ...[
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _channelCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: s.tr(
+                        'Proxy Channel (@channel or t.me/...)',
+                        'کانال پروکسی (@channel یا t.me/...)',
+                      ),
+                      hintText: '@ProxyMTProto',
+                      prefixIcon: const Icon(Icons.campaign_rounded, size: 18),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _fetchChannelProxies,
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                  label: Text(
+                    s.tr('Auto-Best', 'بهترین ⚡'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           TextField(
             controller: _linksCtrl,
             minLines: 2,
@@ -532,11 +621,27 @@ class TelegramTdPanel extends StatefulWidget {
 }
 
 class _TelegramTdPanelState extends State<TelegramTdPanel> {
+  static const List<({String code, String label})> _countryCodes = [
+    (code: '+98', label: '🇮🇷 +98'),
+    (code: '+971', label: '🇦🇪 +971'),
+    (code: '+90', label: '🇹🇷 +90'),
+    (code: '+49', label: '🇩🇪 +49'),
+    (code: '+1', label: '🇺🇸 +1'),
+    (code: '+44', label: '🇬🇧 +44'),
+    (code: '+33', label: '🇫🇷 +33'),
+    (code: '+7', label: '🇷🇺 +7'),
+    (code: '+31', label: '🇳🇱 +31'),
+    (code: '+964', label: '🇮🇶 +964'),
+    (code: '+93', label: '🇦🇫 +93'),
+    (code: 'custom', label: '🌐 +…'),
+  ];
+
   final _apiIdController = TextEditingController();
   final _apiHashController = TextEditingController();
   final _phoneController = TextEditingController();
   final _codeController = TextEditingController();
   final _passwordController = TextEditingController();
+  String _selectedCountryCode = '+98';
 
   final Map<int, (int, DateTime)> _speedSamples = {};
   final Map<int, int> _speeds = {};
@@ -692,12 +797,37 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     if (mounted) setState(() => _busy = false);
   }
 
+  String _composePhoneNumber(String raw) {
+    final ascii = raw
+        .replaceAllMapped(
+          RegExp(r'[۰-۹]'),
+          (m) => String.fromCharCode(
+            '0'.codeUnitAt(0) + (m.group(0)!.codeUnitAt(0) - '۰'.codeUnitAt(0)),
+          ),
+        )
+        .replaceAllMapped(
+          RegExp(r'[٠-٩]'),
+          (m) => String.fromCharCode(
+            '0'.codeUnitAt(0) + (m.group(0)!.codeUnitAt(0) - '٠'.codeUnitAt(0)),
+          ),
+        );
+    final cleaned = ascii.trim().replaceAll(RegExp(r'[\s\-()._]'), '');
+    if (_selectedCountryCode == 'custom' ||
+        cleaned.startsWith('+') ||
+        cleaned.startsWith('00')) {
+      return cleaned;
+    }
+    final local = cleaned.startsWith('0') ? cleaned.substring(1) : cleaned;
+    return '$_selectedCountryCode$local';
+  }
+
   Future<void> _sendPhone() async {
     setState(() {
       _busy = true;
       _error = '';
     });
-    final err = await AppHubPlatformChannel.tgSendPhone(_phoneController.text);
+    final fullPhone = _composePhoneNumber(_phoneController.text);
+    final err = await AppHubPlatformChannel.tgSendPhone(fullPhone);
     await _refreshState();
     if (mounted) {
       setState(() {
@@ -1107,19 +1237,71 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
           children: [
             Directionality(
               textDirection: TextDirection.ltr,
-              child: TextField(
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                decoration: InputDecoration(
-                  labelText: s.tr('Phone Number', 'شماره موبایل تلگرام'),
-                  hintText: '+989123456789',
-                  prefixIcon: const Icon(Icons.phone_android_rounded),
-                  filled: true,
-                  fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 118,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _selectedCountryCode,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        labelText: s.tr('Code', 'کد کشور'),
+                        filled: true,
+                        fillColor:
+                            theme.colorScheme.surface.withValues(alpha: 0.35),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 15,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      items: _countryCodes
+                          .map(
+                            (c) => DropdownMenuItem<String>(
+                              value: c.code,
+                              child: Text(
+                                c.label,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _busy
+                          ? null
+                          : (val) {
+                              if (val != null) {
+                                setState(() => _selectedCountryCode = val);
+                              }
+                            },
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _phoneController,
+                      keyboardType: TextInputType.phone,
+                      decoration: InputDecoration(
+                        labelText: s.tr('Phone Number', 'شماره موبایل تلگرام'),
+                        hintText: _selectedCountryCode == 'custom'
+                            ? '+1234567890'
+                            : (_selectedCountryCode == '+98'
+                                ? '9123456789'
+                                : '1234567890'),
+                        prefixIcon: const Icon(Icons.phone_android_rounded),
+                        filled: true,
+                        fillColor:
+                            theme.colorScheme.surface.withValues(alpha: 0.35),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 10),

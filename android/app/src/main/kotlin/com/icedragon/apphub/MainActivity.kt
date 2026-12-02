@@ -236,6 +236,11 @@ class MainActivity : FlutterActivity() {
                     val id = call.argument<String>("id") ?: ""
                     inBackground(result) { telegramTd.removeProxyById(id) }
                 }
+                "tgGetProxyChannel" -> result.success(telegramTd.getSavedProxyChannel())
+                "tgFetchChannelProxies" -> {
+                    val channel = call.argument<String>("channel") ?: ""
+                    inBackground(result) { telegramTd.fetchProxiesFromChannel(channel) }
+                }
                 "openExternalUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     result.success(
