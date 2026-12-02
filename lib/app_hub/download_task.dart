@@ -7,6 +7,7 @@ class HubDownloadTask {
     required this.totalBytes,
     required this.downloadedBytes,
     required this.reason,
+    required this.reasonText,
   });
 
   factory HubDownloadTask.fromPlatformMap(Map<Object?, Object?> map) {
@@ -21,6 +22,7 @@ class HubDownloadTask {
       totalBytes: asInt(map['totalBytes'], fallback: -1),
       downloadedBytes: asInt(map['downloadedBytes']),
       reason: asInt(map['reason']),
+      reasonText: '${map['reasonText'] ?? ''}',
     );
   }
 
@@ -31,6 +33,7 @@ class HubDownloadTask {
   final int totalBytes;
   final int downloadedBytes;
   final int reason;
+  final String reasonText;
 
   bool get isComplete => status == 'completed';
   bool get isActive => status == 'running' || status == 'pending';

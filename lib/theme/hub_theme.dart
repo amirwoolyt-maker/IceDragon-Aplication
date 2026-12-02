@@ -2,34 +2,35 @@ import 'package:flutter/material.dart';
 
 /// IceDragon Glass palette for Dark Midnight Ice & Light Frosted Ice themes.
 abstract final class DarkGlassPalette {
-  static const bgTop = Color(0xFF070C1E);
-  static const bgMid = Color(0xFF0B1432);
-  static const bgBottom = Color(0xFF050914);
+  // Calm surfaces keep the interface legible and make content the visual focus.
+  static const bgTop = Color(0xFF0B1220);
+  static const bgMid = Color(0xFF101A2A);
+  static const bgBottom = Color(0xFF0A101B);
 
   // Harmonious matching palette: Ice Cyber & Arctic Aurora
-  static const cyan = Color(0xFF00E5FF);
-  static const purple = Color(0xFF8B5CF6);
-  static const mint = Color(0xFF00F5A0);
-  static const amber = Color(0xFFFFB800);
-  static const coral = Color(0xFFFF477E);
-  static const ruby = Color(0xFFF43F5E);
-  static const blue = Color(0xFF3B82F6);
+  static const cyan = Color(0xFF61D4FF);
+  static const purple = Color(0xFFA78BFA);
+  static const mint = Color(0xFF54D6A2);
+  static const amber = Color(0xFFF5BF5F);
+  static const coral = Color(0xFFFF7C8A);
+  static const ruby = Color(0xFFF15B6C);
+  static const blue = Color(0xFF6EA8FE);
 
   static const text = Colors.white;
-  static const muted = Color(0xFF94A3B8);
+  static const muted = Color(0xFFA8B4C7);
 
-  static const glassFill = Color(0x18FFFFFF);
-  static const glassFillElevated = Color(0x24FFFFFF);
-  static const glassBorder = Color(0x3300E5FF);
-  static const glassBorderBright = Color(0x5900E5FF);
+  static const glassFill = Color(0xFF151F2E);
+  static const glassFillElevated = Color(0xFF1C293A);
+  static const glassBorder = Color(0xFF26384C);
+  static const glassBorderBright = Color(0xFF3F6383);
 
-  static const cardSurface = Color(0xFF0D152B);
-  static const cardBorder = Color(0xFF1E2D56);
+  static const cardSurface = Color(0xFF151F2E);
+  static const cardBorder = Color(0xFF26384C);
 
-  static const lightBgTop = Color(0xFFEDF4FE);
-  static const lightBgBottom = Color(0xFFF7FAFC);
-  static const lightCard = Color(0xF4FFFFFF);
-  static const lightBorder = Color(0xFFD4E2F4);
+  static const lightBgTop = Color(0xFFF6F8FC);
+  static const lightBgBottom = Color(0xFFF6F8FC);
+  static const lightCard = Color(0xFFFFFFFF);
+  static const lightBorder = Color(0xFFE1E7F0);
 }
 
 ThemeData _finishGlassTheme(
@@ -46,13 +47,13 @@ ThemeData _finishGlassTheme(
   return base.copyWith(
     scaffoldBackgroundColor: scaffoldBg,
     appBarTheme: AppBarTheme(
-      backgroundColor: Colors.transparent,
+      backgroundColor: scaffoldBg,
       surfaceTintColor: Colors.transparent,
       foregroundColor: scheme.onSurface,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      titleSpacing: 16,
+      titleSpacing: 20,
       titleTextStyle: base.textTheme.titleLarge?.copyWith(
         fontWeight: FontWeight.w800,
         letterSpacing: -0.2,
@@ -73,14 +74,14 @@ ThemeData _finishGlassTheme(
       thickness: 1,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 68,
+      height: 72,
       backgroundColor: navBg,
       surfaceTintColor: Colors.transparent,
       indicatorColor: dark
-          ? DarkGlassPalette.cyan.withValues(alpha: 0.16)
-          : DarkGlassPalette.purple.withValues(alpha: 0.14),
+          ? DarkGlassPalette.cyan.withValues(alpha: 0.18)
+          : DarkGlassPalette.purple.withValues(alpha: 0.12),
       indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(
           color: dark
               ? DarkGlassPalette.cyan.withValues(alpha: 0.34)
@@ -182,7 +183,7 @@ ThemeData _finishGlassTheme(
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: inputFill,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: borderColor),
@@ -226,11 +227,11 @@ ThemeData buildDarkGlassTheme([String? fontFamily]) {
         tertiary: DarkGlassPalette.mint,
         surface: DarkGlassPalette.bgBottom,
         surfaceContainer: DarkGlassPalette.cardSurface,
-        surfaceContainerHigh: const Color(0xFF151E3E),
-        surfaceContainerHighest: const Color(0xFF1C274E),
+        surfaceContainerHigh: DarkGlassPalette.glassFillElevated,
+        surfaceContainerHighest: const Color(0xFF243347),
         onSurface: Colors.white,
         onSurfaceVariant: DarkGlassPalette.muted,
-        outline: const Color(0xFF2E3B6B),
+        outline: DarkGlassPalette.cardBorder,
         outlineVariant: DarkGlassPalette.cardBorder,
         secondaryContainer: DarkGlassPalette.cyan.withValues(alpha: 0.18),
         onSecondaryContainer: Colors.white,
@@ -297,7 +298,7 @@ ThemeData buildLightGlassTheme([String? fontFamily]) {
   );
 }
 
-/// Atmospheric IceDragon frost gradient & multi-orb cyber aurora backdrop.
+/// Clean, low-contrast page background that keeps focus on app content.
 class IceDragonBackdrop extends StatelessWidget {
   const IceDragonBackdrop({super.key, required this.child});
 
@@ -309,78 +310,15 @@ class IceDragonBackdrop extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        IgnorePointer(
-          child: RepaintBoundary(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: dark
-                          ? const [
-                              Color(0xFF060B1A),
-                              DarkGlassPalette.bgTop,
-                              DarkGlassPalette.bgMid,
-                              DarkGlassPalette.bgBottom,
-                            ]
-                          : const [
-                              DarkGlassPalette.lightBgTop,
-                              DarkGlassPalette.lightBgBottom,
-                              Color(0xFFE2EDFC),
-                            ],
-                    ),
-                  ),
-                ),
-                // Subtle high-tech frost lattice mesh to eliminate empty-screen feel
-                CustomPaint(
-                  painter: _CyberFrostLatticePainter(
-                    dotColor: (dark ? Colors.white : const Color(0xFF1E3A8A))
-                        .withValues(alpha: dark ? 0.045 : 0.035),
-                  ),
-                ),
-                // Multi-orb harmonious aurora lighting
-                Positioned(
-                  top: -80,
-                  right: -50,
-                  child: _AmbientGlow(
-                    size: 300,
-                    color: (dark ? DarkGlassPalette.cyan : const Color(0xFF00B4D8))
-                        .withValues(alpha: dark ? 0.16 : 0.15),
-                  ),
-                ),
-                Positioned(
-                  top: 180,
-                  left: -70,
-                  child: _AmbientGlow(
-                    size: 260,
-                    color: (dark
-                            ? DarkGlassPalette.purple
-                            : const Color(0xFF7C6BFF))
-                        .withValues(alpha: dark ? 0.14 : 0.12),
-                  ),
-                ),
-                Positioned(
-                  bottom: 120,
-                  right: -60,
-                  child: _AmbientGlow(
-                    size: 240,
-                    color: (dark ? DarkGlassPalette.mint : const Color(0xFF00C988))
-                        .withValues(alpha: dark ? 0.12 : 0.10),
-                  ),
-                ),
-                Positioned(
-                  bottom: -60,
-                  left: 20,
-                  child: _AmbientGlow(
-                    size: 280,
-                    color: (dark ? const Color(0xFF1E3A8A) : const Color(0xFF93C5FD))
-                        .withValues(alpha: dark ? 0.22 : 0.14),
-                  ),
-                ),
-              ],
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: dark ? DarkGlassPalette.bgBottom : DarkGlassPalette.lightBgBottom,
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: dark
+                  ? const [DarkGlassPalette.bgTop, DarkGlassPalette.bgBottom]
+                  : const [DarkGlassPalette.lightBgTop, DarkGlassPalette.lightBgBottom],
             ),
           ),
         ),
@@ -390,58 +328,14 @@ class IceDragonBackdrop extends StatelessWidget {
   }
 }
 
-/// Paints a faint, elegant cyber-frost dot lattice for futuristic depth.
-class _CyberFrostLatticePainter extends CustomPainter {
-  const _CyberFrostLatticePainter({required this.dotColor});
-
-  final Color dotColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = dotColor
-      ..style = PaintingStyle.fill;
-    const step = 32.0;
-    for (double y = 16; y < size.height; y += step) {
-      for (double x = 16; x < size.width; x += step) {
-        canvas.drawCircle(Offset(x, y), 1.0, paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CyberFrostLatticePainter oldDelegate) =>
-      oldDelegate.dotColor != dotColor;
-}
-
-class _AmbientGlow extends StatelessWidget {
-  const _AmbientGlow({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => SizedBox.square(
-    dimension: size,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: RadialGradient(
-          colors: [color, color.withValues(alpha: 0)],
-        ),
-      ),
-    ),
-  );
-}
-
-/// Translucent glassmorphic card with hairline frost border and soft depth.
+/// Content card with a restrained border and one-level elevation.
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
     this.onTap,
     this.padding = const EdgeInsets.all(14),
-    this.radius = 20,
+    this.radius = 16,
     this.borderColor,
     this.fillColor,
     this.accentColor,
@@ -459,8 +353,7 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg =
-        fillColor ??
+    final bg = fillColor ??
         (dark ? DarkGlassPalette.glassFill : DarkGlassPalette.lightCard);
     final border =
         borderColor ??
@@ -470,54 +363,20 @@ class GlassCard extends StatelessWidget {
                   ? DarkGlassPalette.glassBorder
                   : DarkGlassPalette.lightBorder));
 
-    Gradient? gradient;
-    if (fillColor == null) {
-      if (accentColor != null) {
-        gradient = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accentColor!.withValues(alpha: dark ? 0.20 : 0.12),
-            dark ? const Color(0x16FFFFFF) : Colors.white.withValues(alpha: 0.95),
-          ],
-        );
-      } else if (dark) {
-        gradient = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0x22FFFFFF), Color(0x0CFFFFFF)],
-        );
-      }
-    }
-
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        gradient: gradient,
-        boxShadow: dark
-            ? [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                ),
-                if (accentColor != null)
-                  BoxShadow(
-                    color: accentColor!.withValues(alpha: 0.10),
-                    blurRadius: 16,
-                    offset: const Offset(0, 4),
-                  ),
-              ]
-            : [
-                BoxShadow(
-                  color: const Color(0xFF283A7A).withValues(alpha: 0.08),
-                  blurRadius: 18,
-                  offset: const Offset(0, 7),
-                ),
-              ],
+        color: bg,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.16 : 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Material(
-        color: gradient != null ? Colors.transparent : bg,
+        color: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: BorderSide(color: border, width: 1.1),

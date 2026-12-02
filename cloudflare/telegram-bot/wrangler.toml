@@ -1,0 +1,10 @@
+name = "icedragon-telegram-bot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = true
+
+# Secrets are configured with `wrangler secret put`; never commit the bot token.
+# TG_BOT_TOKEN = "..."
+# WEBHOOK_SECRET = "..."

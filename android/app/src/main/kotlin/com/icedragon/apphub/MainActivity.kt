@@ -179,20 +179,53 @@ class MainActivity : FlutterActivity() {
             .apply()
     }
 
+    private fun normalizeDownloadUri(rawUrl: String): Uri? {
+        val parsed = runCatching { Uri.parse(rawUrl.trim()).normalizeScheme() }.getOrNull() ?: return null
+        val host = parsed.host?.lowercase() ?: return parsed
+        if (host != "github.com" && host != "www.github.com") return parsed
+
+        // GitHub repository blob pages are HTML; convert the common public form
+        // to raw.githubusercontent.com so DownloadManager receives file bytes.
+        val parts = parsed.pathSegments
+        if (parts.size >= 5 && (parts[2] == "blob" || parts[2] == "raw")) {
+            val rawPath = "/${parts[0]}/${parts[1]}/${parts.drop(3).joinToString("/")}"
+            return Uri.Builder()
+                .scheme("https")
+                .authority("raw.githubusercontent.com")
+                .encodedPath(rawPath)
+                .encodedQuery(parsed.encodedQuery)
+                .build()
+        }
+        return parsed
+    }
+
+    private fun safeDownloadFileName(uri: Uri, rawTitle: String): String {
+        val guessed = URLUtil.guessFileName(uri.toString(), null, null)
+        val pathName = uri.lastPathSegment.orEmpty().substringBefore('?')
+        val proposedName = rawTitle.trim().ifBlank {
+            if (pathName.isNotBlank() && pathName != "download") pathName else guessed
+        }
+        return proposedName.map { ch ->
+            if (ch.isLetterOrDigit() || ch in " ._-()") ch else '_'
+        }.joinToString("").trim().trim('.').ifBlank { "download" }
+    }
+
     private fun enqueueDownload(rawUrl: String, rawTitle: String): Long? = runCatching {
-        val uri = Uri.parse(rawUrl.trim()).normalizeScheme()
+        val uri = normalizeDownloadUri(rawUrl) ?: return null
         if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) {
             return null
         }
         val manager = downloadManager() ?: return null
-        val guessed = URLUtil.guessFileName(uri.toString(), null, null)
-        val proposedName = rawTitle.trim().ifBlank { guessed }
-        val fileName = proposedName.map { ch ->
-            if (ch.isLetterOrDigit() || ch in " ._-()") ch else '_'
-        }.joinToString("").trim().trim('.').ifBlank { "download" }
+        val fileName = safeDownloadFileName(uri, rawTitle)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            fileName.substringAfterLast('.', "").lowercase(),
+        )
         val request = DownloadManager.Request(uri).apply {
             setTitle(fileName)
             setDescription(uri.host)
+            addRequestHeader("User-Agent", "IceDragon App Hub/1.1 (Android)")
+            addRequestHeader("Accept", "application/octet-stream, */*;q=0.8")
+            if (!mime.isNullOrBlank()) setMimeType(mime)
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
             setAllowedOverRoaming(false)
@@ -237,6 +270,10 @@ class MainActivity : FlutterActivity() {
                     "title" to if (titleCol >= 0) cursor.getString(titleCol).orEmpty() else "",
                     "status" to statusName,
                     "reason" to if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
+                    "reasonText" to downloadReasonText(
+                        status,
+                        if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
+                    ),
                     "totalBytes" to if (totalCol >= 0) cursor.getLong(totalCol) else -1L,
                     "downloadedBytes" to if (downloadedCol >= 0) cursor.getLong(downloadedCol) else 0L,
                     "localUri" to if (localUriCol >= 0) cursor.getString(localUriCol).orEmpty() else "",
@@ -244,6 +281,28 @@ class MainActivity : FlutterActivity() {
             }
         }
         return output.sortedByDescending { it["id"] as? Long ?: 0L }
+    }
+
+    private fun downloadReasonText(status: Int, reason: Int): String = when (status) {
+        DownloadManager.STATUS_PAUSED -> when (reason) {
+            DownloadManager.PAUSED_WAITING_TO_RETRY -> "Waiting to retry"
+            DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "Waiting for network"
+            DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "Waiting for Wi-Fi"
+            else -> "Paused by Android"
+        }
+        DownloadManager.STATUS_FAILED -> when (reason) {
+            DownloadManager.ERROR_FILE_ERROR -> "Storage or file error"
+            DownloadManager.ERROR_UNHANDLED_HTTP_CODE -> "Server returned an unsupported HTTP status"
+            DownloadManager.ERROR_HTTP_DATA_ERROR -> "Network data error"
+            DownloadManager.ERROR_TOO_MANY_REDIRECTS -> "Too many redirects"
+            DownloadManager.ERROR_INSUFFICIENT_SPACE -> "Not enough storage space"
+            DownloadManager.ERROR_DEVICE_NOT_FOUND -> "Storage device unavailable"
+            DownloadManager.ERROR_CANNOT_RESUME -> "Download cannot resume"
+            DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "File already exists"
+            DownloadManager.ERROR_BLOCKED -> "Download blocked by Android"
+            else -> "Download failed"
+        }
+        else -> ""
     }
 
     private fun cancelDownload(id: Long): Boolean = runCatching {

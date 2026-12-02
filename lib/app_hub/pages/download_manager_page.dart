@@ -657,7 +657,9 @@ class _DownloadTile extends StatelessWidget {
           ),
           if (task.status == 'failed' && task.reason != 0)
             Text(
-              'Android download error ${task.reason}',
+              task.reasonText.isEmpty
+                  ? 'Android download error ${task.reason}'
+                  : task.reasonText,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: DarkGlassPalette.coral,
               ),

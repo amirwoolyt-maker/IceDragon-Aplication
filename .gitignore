@@ -25,5 +25,7 @@ android/**/*.keystore
 *.keystore
 key.properties
 GITHUB_SECRETS.txt
+.dev.vars
+cloudflare/**/.dev.vars
 *.iml
 .idea/
