@@ -17,6 +17,89 @@ class AppHubPlatformChannel {
     }
   }
 
+  /// Registers the shell callback for links shared into IceDragon from Android.
+  static void setSharedTextHandler(void Function(String text)? handler) {
+    _channel.setMethodCallHandler(
+      handler == null
+          ? null
+          : (call) async {
+              if (call.method == 'sharedTextReceived' &&
+                  call.arguments is String) {
+                handler(call.arguments as String);
+              }
+            },
+    );
+  }
+
+  static Future<String> takeSharedText() async {
+    try {
+      return await _channel.invokeMethod<String>('takeSharedText') ?? '';
+    } on MissingPluginException {
+      return '';
+    } on PlatformException {
+      return '';
+    }
+  }
+
+  static Future<int?> enqueueDownload(String url, {String title = ''}) async {
+    try {
+      return await _channel.invokeMethod<int>('downloadEnqueue', {
+        'url': url,
+        'title': title,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  static Future<List<Map<Object?, Object?>>> listDownloads() async {
+    try {
+      return await _channel.invokeListMethod<Map<Object?, Object?>>(
+            'downloadList',
+          ) ??
+          const [];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static Future<bool> cancelDownload(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadCancel', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> forgetDownload(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadForget', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> openDownload(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadOpen', {'id': id}) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// Small PNG bytes for [package]'s launcher icon.
   static Future<Uint8List?> appIcon(String package) async {
     try {
@@ -104,10 +187,9 @@ class AppHubPlatformChannel {
     List<String> exclude = const [],
   }) async {
     try {
-      return await _channel.invokeMapMethod<Object?, Object?>(
-            'boostMemory',
-            {'exclude': exclude},
-          ) ??
+      return await _channel.invokeMapMethod<Object?, Object?>('boostMemory', {
+            'exclude': exclude,
+          }) ??
           const {};
     } on MissingPluginException {
       return const {};
@@ -214,11 +296,7 @@ class AppHubPlatformChannel {
     try {
       return await _channel.invokeListMethod<Map<Object?, Object?>>(
             'getMediaFiles',
-            {
-              'category': category,
-              'minBytes': minBytes,
-              'limit': limit,
-            },
+            {'category': category, 'minBytes': minBytes, 'limit': limit},
           ) ??
           const [];
     } on MissingPluginException {
@@ -234,13 +312,10 @@ class AppHubPlatformChannel {
     List<String> uris = const [],
   }) async {
     try {
-      return await _channel.invokeMapMethod<Object?, Object?>(
-            'deleteFiles',
-            {
-              'paths': paths,
-              'uris': uris,
-            },
-          ) ??
+      return await _channel.invokeMapMethod<Object?, Object?>('deleteFiles', {
+            'paths': paths,
+            'uris': uris,
+          }) ??
           const {};
     } on MissingPluginException {
       return const {};

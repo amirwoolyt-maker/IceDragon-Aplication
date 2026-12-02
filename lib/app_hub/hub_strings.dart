@@ -22,6 +22,7 @@ class HubStrings {
   String get navApps => tr('Apps', 'برنامه‌ها');
   String get navStores => tr('Stores', 'فروشگاه‌ها');
   String get navAssistant => tr('Assistant & Storage', 'دستیار و حافظه');
+  String get navDownloads => tr('Downloads', 'دانلودها');
 
   // Common actions
   String get search => tr('Search', 'جستجو');
@@ -49,6 +50,7 @@ class HubStrings {
   String get done => tr('Done', 'انجام شد');
   String get retry => tr('Retry', 'تلاش دوباره');
   String get apply => tr('Apply', 'اعمال');
+  String get paste => tr('Paste', 'چسباندن');
 
   // Stores
   String get storeGooglePlay => tr('Google Play', 'گوگل‌پلی');
@@ -86,12 +88,16 @@ class HubStrings {
   String get noAppsFound =>
       tr('No matching apps found', 'هیچ برنامه‌ای پیدا نشد');
   String get scanUpdates => tr('Check updates', 'بررسی آپدیت');
-  String get scanningUpdates =>
-      tr('Checking stores for updates…', 'در حال بررسی نسخه جدید در فروشگاه‌ها…');
+  String get scanningUpdates => tr(
+    'Checking stores for updates…',
+    'در حال بررسی نسخه جدید در فروشگاه‌ها…',
+  );
   String updatesFoundCount(int n) =>
       tr('$n updates found', '$n آپدیت جدید پیدا شد');
-  String get pickTwoToCompare =>
-      tr('Select exactly 2 apps to compare', 'برای مقایسه دقیقاً ۲ برنامه را انتخاب کنید');
+  String get pickTwoToCompare => tr(
+    'Select exactly 2 apps to compare',
+    'برای مقایسه دقیقاً ۲ برنامه را انتخاب کنید',
+  );
 
   // Sorting
   String get sortBy => tr('Sort by', 'مرتب‌سازی');
@@ -100,22 +106,28 @@ class HubStrings {
   String get sortByNameDesc => tr('Name (Z-A)', 'نام (ی - الف)');
   String get sortBySizeDesc => tr('Largest Size', 'بزرگ‌ترین حجم');
   String get sortBySizeAsc => tr('Smallest Size', 'کمترین حجم');
-  String get sortByUpdateDesc => tr('Recently Updated', 'تازه‌ترین به‌روزرسانی');
+  String get sortByUpdateDesc =>
+      tr('Recently Updated', 'تازه‌ترین به‌روزرسانی');
   String get sortByInstallDesc => tr('Recently Installed', 'تازه‌ترین نصب');
   String get sortByInstallAsc => tr('Oldest Installed', 'قدیمی‌ترین نصب');
   String appsFoundCount(int n) => tr('$n apps found', '$n برنامه پیدا شد');
 
   // Speed Boost (#5)
   String get speedBoostTitle => tr('Speed Boost', 'اسپید بوست موبایل');
-  String get speedBoostActiveTitle => tr('Turbine Speed Boost', 'اسپید بوست توربو');
-  String get speedBoostOptimizingRam =>
-      tr('Freeing background RAM & tasks…', 'آزادسازی رم و بستن برنامه‌های زائد…');
+  String get speedBoostActiveTitle =>
+      tr('Turbine Speed Boost', 'اسپید بوست توربو');
+  String get speedBoostOptimizingRam => tr(
+    'Freeing background RAM & tasks…',
+    'آزادسازی رم و بستن برنامه‌های زائد…',
+  );
   String get speedBoostAllocatingCpu =>
-      tr('Optimizing CPU priority…', 'تنظیم اولویت پردازنده برای اجرای روان…');
+      tr('Checking available memory…', 'بررسی حافظهٔ در دسترس…');
   String get speedBoostPreparingExecution =>
-      tr('Preparing execution buffer…', 'آماده‌سازی بافر اجرای سریع برنامه…');
-  String get speedBoostLaunchingTarget =>
-      tr('Boost complete! Launching app…', 'بوست با موفقیت انجام شد! در حال اجرا…');
+      tr('Preparing app launch…', 'آماده‌سازی اجرای برنامه…');
+  String get speedBoostLaunchingTarget => tr(
+    'Boost complete! Launching app…',
+    'بوست با موفقیت انجام شد! در حال اجرا…',
+  );
   String get speedBoostRunning => tr(
     'Optimizing available RAM and launching…',
     'در حال بررسی رم و اجرای برنامه…',
@@ -132,9 +144,79 @@ class HubStrings {
       'رم بررسی شد · رم آزاد فعلی: $freeNow ($freed تغییر) · در حال اجرا',
     );
   }
+
   String get speedBoostHonestNote => tr(
-    'Note: Non-rooted Android restricts global cache wiping; IceDragon trims allowed background processes and launches directly.',
-    'نکته: اندروید بدون روت اجازه پاک کردن اجباری کش سایر اپ‌ها را نمی‌دهد؛ برنامه فرایندهای مجاز پس‌زمینه را آزاد و اپ را با اولویت اجرا می‌کند.',
+    'Best effort only: Android limits stopping other apps, especially on newer versions. It cannot clear their cache or guarantee a speed increase.',
+    'این قابلیت تضمینی نیست: اندروید به‌ویژه در نسخه‌های جدید اجازهٔ توقف برنامه‌های دیگر را محدود می‌کند؛ کش آن‌ها پاک نمی‌شود و افزایش سرعت هم تضمین‌شده نیست.',
+  );
+
+  // Downloads
+  String get downloadsTitle => tr('Download Manager', 'مدیریت دانلود');
+  String get downloadsSubtitle => tr(
+    'Reliable background downloads, saved in Downloads/IceDragonHub',
+    'دانلود پس‌زمینهٔ پایدار در پوشهٔ Downloads/IceDragonHub',
+  );
+  String get downloadUrlLabel => tr('Download link', 'لینک دانلود');
+  String get downloadUrlHint => tr(
+    'Paste a direct HTTP(S) link',
+    'لینک مستقیم HTTP یا HTTPS را وارد کنید',
+  );
+  String get downloadNameLabel =>
+      tr('File name (optional)', 'نام فایل (اختیاری)');
+  String get downloadNameHint =>
+      tr('Use the server file name', 'نام پیشنهادی سرور');
+  String get downloadStart => tr('Start download', 'شروع دانلود');
+  String get downloadEmpty =>
+      tr('Your download queue is empty', 'صف دانلود خالی است');
+  String get downloadEmptyHint => tr(
+    'Paste a link or share one from another app to get started.',
+    'لینک را وارد کنید یا از برنامه‌ای دیگر با IceDragon به‌اشتراک بگذارید.',
+  );
+  String get downloadQueue => tr('Queue & history', 'صف و تاریخچه');
+  String get downloadActive => tr('Active', 'درحال انجام');
+  String get downloadCompleted => tr('Completed', 'تکمیل‌شده');
+  String get downloadPending => tr('Waiting', 'در انتظار');
+  String get downloadRunning => tr('Downloading', 'در حال دانلود');
+  String get downloadPaused => tr('Paused by Android', 'مکث‌شده توسط اندروید');
+  String get downloadFailed => tr('Failed', 'ناموفق');
+  String get downloadCancel => tr('Cancel download', 'لغو دانلود');
+  String get downloadRetry => tr('Retry', 'تلاش دوباره');
+  String get downloadOpen => tr('Open file', 'بازکردن فایل');
+  String get downloadRemoveHistory =>
+      tr('Remove from history', 'حذف از تاریخچه');
+  String get downloadTelegramTitle =>
+      tr('Telegram link workflow', 'دانلود لینک‌های تلگرام');
+  String get downloadTelegramBody => tr(
+    'Share a public direct link from Telegram into IceDragon, or share this link from here and choose your bot. A bot needs its own server; bots cannot read private chats. A t.me post link is not a direct media file.',
+    'لینک مستقیم و عمومی را از تلگرام با IceDragon به‌اشتراک بگذارید؛ یا از اینجا لینک را با تلگرام به‌اشتراک بگذارید و بات خودتان را انتخاب کنید. بات به سرور جداگانه نیاز دارد و به چت‌های خصوصی دسترسی ندارد. لینک پست t.me فایل رسانه‌ای مستقیم نیست.',
+  );
+  String get downloadShareTelegram =>
+      tr('Share link with Telegram', 'اشتراک لینک با تلگرام');
+  String get downloadNoLinkToShare =>
+      tr('Enter a link to share first.', 'اول یک لینک وارد کنید.');
+  String get downloadInvalidUrl => tr(
+    'Enter a valid direct HTTP or HTTPS link.',
+    'یک لینک مستقیم HTTP یا HTTPS معتبر وارد کنید.',
+  );
+  String get downloadTelegramPostLink => tr(
+    'This is a Telegram post link, not a direct file URL. Forward the message to your bot or use Share to send the link to Telegram.',
+    'این لینکِ پست تلگرام است، نه لینک مستقیم فایل. پیام را برای بات خود فوروارد کنید یا از گزینهٔ اشتراک‌گذاری تلگرام استفاده کنید.',
+  );
+  String get downloadQueued => tr(
+    'Download added to the system queue.',
+    'دانلود به صف اندروید اضافه شد.',
+  );
+  String get downloadEnqueueFailed => tr(
+    'Android could not start this download.',
+    'اندروید نتوانست دانلود را شروع کند.',
+  );
+  String get downloadOpenFailed => tr(
+    'No app could open this file.',
+    'برنامه‌ای برای بازکردن این فایل پیدا نشد.',
+  );
+  String get downloadDirectLinkNote => tr(
+    'Direct HTTP(S) files only. Some websites require a sign-in or block download managers.',
+    'فقط فایل‌های دارای لینک مستقیم HTTP(S). بعضی سایت‌ها ورود به حساب می‌خواهند یا دانلودمنیجر را مسدود می‌کنند.',
   );
 
   // Store Search & Hub (#9, #10, #16)
@@ -143,7 +225,8 @@ class HubStrings {
     'Try "photo editor" or "برنامه ویرایش عکس"…',
     'مثلاً بنویسید «برنامه ویرایش عکس» یا «photo editor»…',
   );
-  String get searchStoresButton => tr('Search across stores', 'جستجو در فروشگاه‌ها');
+  String get searchStoresButton =>
+      tr('Search across stores', 'جستجو در فروشگاه‌ها');
   String get searchingStores => tr(
     'Querying Apple App Store, Google Play, Bazaar & Myket…',
     'در حال جستجوی همزمان در اپ‌استور، مایکت، بازار و گوگل‌پلی…',
@@ -198,7 +281,8 @@ class HubStrings {
   );
   String get smartAlternativeTitle =>
       tr('Smart Free Alternatives', 'جایگزین رایگان هوشمند');
-  String get shareAppSummary => tr('Share App Profile', 'اشتراک‌گذاری صفحه برنامه');
+  String get shareAppSummary =>
+      tr('Share App Profile', 'اشتراک‌گذاری صفحه برنامه');
   String get compatibilityCheck => tr('App Compatibility', 'سازگاری با گوشی');
   String compatibleDetail(String deviceVer, String reqVer) => tr(
     'Compatible with your device (Android $deviceVer · requires $reqVer)',
@@ -249,8 +333,10 @@ class HubStrings {
     'Tap scan to check installed apps across Google Play, Cafe Bazaar, and Myket.',
     'برای بررسی نسخه جدید برنامه‌های نصب‌شده در گوگل‌پلی، بازار و مایکت دکمه اسکن را بزنید.',
   );
-  String get allUpToDate =>
-      tr('All checked apps are up to date!', 'همه برنامه‌های بررسی‌شده بروز هستند!');
+  String get allUpToDate => tr(
+    'All checked apps are up to date!',
+    'همه برنامه‌های بررسی‌شده بروز هستند!',
+  );
   String get openTargetStore => tr('Update in store', 'آپدیت از فروشگاه');
 
   // Collections (#14)
@@ -273,14 +359,15 @@ class HubStrings {
     'Describe what you need (e.g. "lightweight photo editor without ads" or "AI voice assistant") and App Intelligence will find & rank the best options for your Android device.',
     'نیاز خودتان را بنویسید (مثلاً «برنامه سبک ویرایش عکس بدون تبلیغ» یا «ابزار هوش مصنوعی») تا App Intelligence بهترین گزینه‌های سازگار با گوشی شما را پیشنهاد دهد.',
   );
-  String get aiInputHint => tr(
-    'What app do you need?',
-    'چه نوع برنامه‌ای لازم دارید؟',
-  );
+  String get aiInputHint =>
+      tr('What app do you need?', 'چه نوع برنامه‌ای لازم دارید؟');
   String get askAi => tr('Recommend apps', 'پیشنهاد هوشمند');
-  String get aiModeLocal =>
-      tr('Built-in Smart Engine (Offline + Live Stores)', 'موتور هوشمند داخلی + فروشگاه‌های زنده');
-  String get aiModeGemini => tr('Gemini AI + Live Stores', 'هوش مصنوعی Gemini + فروشگاه‌های زنده');
+  String get aiModeLocal => tr(
+    'Built-in Smart Engine (Offline + Live Stores)',
+    'موتور هوشمند داخلی + فروشگاه‌های زنده',
+  );
+  String get aiModeGemini =>
+      tr('Gemini AI + Live Stores', 'هوش مصنوعی Gemini + فروشگاه‌های زنده');
   String get geminiApiKeyLabel =>
       tr('Optional Gemini API Key', 'کلید Gemini API (اختیاری)');
   String get geminiApiKeyHint => tr(
@@ -328,8 +415,10 @@ class HubStrings {
       tr('Public Downloads folder', 'پوشه عمومی دانلودهای سیستم');
   String get downloadLocationCustom =>
       tr('Custom storage directory', 'مسیر سفارشی دلخواه');
-  String get customDownloadPathHint =>
-      tr('e.g. /storage/emulated/0/MyApps', 'مثلاً: /storage/emulated/0/MyApps');
+  String get customDownloadPathHint => tr(
+    'e.g. /storage/emulated/0/MyApps',
+    'مثلاً: /storage/emulated/0/MyApps',
+  );
   String get customPathInvalid => tr(
     'Please enter a valid directory path',
     'لطفاً یک مسیر معتبر پوشه وارد کنید',
@@ -363,10 +452,8 @@ class HubStrings {
   String aiErrorSummary(String error) =>
       tr('Recommendation failed: $error', 'خطا در پیشنهاد هوشمند: $error');
 
-  String get zeroPermsTitle => tr(
-    'Zero-permission ready',
-    'آماده بدون نیاز به دسترسی حساس',
-  );
+  String get zeroPermsTitle =>
+      tr('Zero-permission ready', 'آماده بدون نیاز به دسترسی حساس');
   String get zeroPermsDesc => tr(
     'Works right away with no Restricted Settings or file access required.',
     'بلافاصله بعد از نصب بدون هیچ دسترسی پیچیده یا دسترسی به فایل‌های شخصی کار می‌کند.',
@@ -394,7 +481,8 @@ class HubStrings {
   String get categoryApps => tr('Apps & Data', 'برنامه‌ها و دیتا');
   String get categoryOther => tr('System & Other', 'سیستم و متفرقه');
   String get categoryFree => tr('Free Space', 'فضای آزاد');
-  String get categoryLargeFiles => tr('Large Files (>20MB)', 'فایل‌های حجیم (>۲۰ مگ)');
+  String get categoryLargeFiles =>
+      tr('Large Files (>20MB)', 'فایل‌های حجیم (>۲۰ مگ)');
 
   String countItemsLabel(int n) => tr('$n items', '$n مورد');
   String get playVideoAction => tr('Play Video', 'پخش ویدیو');
@@ -415,10 +503,8 @@ class HubStrings {
     'Successfully deleted $n file(s) and freed $size.',
     '$n فایل با موفقیت حذف شد و $size فضا آزاد گردید.',
   );
-  String get noFilesInCategory => tr(
-    'No files found in this category.',
-    'هیچ فایلی در این بخش یافت نشد.',
-  );
+  String get noFilesInCategory =>
+      tr('No files found in this category.', 'هیچ فایلی در این بخش یافت نشد.');
   String get videoDetailsTitle => tr('Video Details', 'مشخصات ویدیو');
   String get durationLabel => tr('Duration', 'مدت زمان');
   String get filePathLabel => tr('Path', 'مسیر');

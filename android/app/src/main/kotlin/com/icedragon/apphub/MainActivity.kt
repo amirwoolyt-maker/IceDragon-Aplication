@@ -2,6 +2,7 @@ package com.icedragon.apphub
 
 import android.app.ActivityManager
 import android.app.AppOpsManager
+import android.app.DownloadManager
 import android.app.usage.StorageStatsManager
 import android.content.ContentUris
 import android.content.Context
@@ -14,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +28,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -44,13 +47,49 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pendingUninstall: Pair<String, Result>? = null
+    private var pendingSharedText: String? = null
+    private var appHubChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureSharedText(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedText(intent, notifyFlutter = true)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "icedragon.apphub/android")
+        appHubChannel = channel
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "dataDir" -> result.success(filesDir.absolutePath)
+                "takeSharedText" -> {
+                    result.success(pendingSharedText)
+                    pendingSharedText = null
+                }
+                "downloadEnqueue" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val title = call.argument<String>("title") ?: ""
+                    result.success(enqueueDownload(url, title))
+                }
+                "downloadList" -> inBackground(result) { listDownloads() }
+                "downloadCancel" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    result.success(cancelDownload(id))
+                }
+                "downloadForget" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    result.success(forgetDownload(id))
+                }
+                "downloadOpen" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    result.success(openDownload(id))
+                }
                 "installedAppsDetailed" -> inBackground(result) { installedAppsDetailed() }
                 "deviceInfo" -> inBackground(result) { deviceInfo() }
                 "appIcon" -> {
@@ -116,6 +155,119 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private fun captureSharedText(intent: Intent?, notifyFlutter: Boolean = false) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return
+        pendingSharedText = text
+        if (notifyFlutter) appHubChannel?.invokeMethod("sharedTextReceived", text)
+    }
+
+    private fun downloadManager(): DownloadManager? =
+        getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+
+    private fun trackedDownloadIds(): MutableSet<Long> {
+        val raw = getSharedPreferences(DOWNLOAD_PREFS, Context.MODE_PRIVATE)
+            .getStringSet(DOWNLOAD_IDS_KEY, emptySet()) ?: emptySet()
+        return raw.mapNotNull { it.toLongOrNull() }.toMutableSet()
+    }
+
+    private fun saveTrackedDownloadIds(ids: Set<Long>) {
+        getSharedPreferences(DOWNLOAD_PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet(DOWNLOAD_IDS_KEY, ids.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    private fun enqueueDownload(rawUrl: String, rawTitle: String): Long? = runCatching {
+        val uri = Uri.parse(rawUrl.trim()).normalizeScheme()
+        if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) {
+            return null
+        }
+        val manager = downloadManager() ?: return null
+        val guessed = URLUtil.guessFileName(uri.toString(), null, null)
+        val proposedName = rawTitle.trim().ifBlank { guessed }
+        val fileName = proposedName.map { ch ->
+            if (ch.isLetterOrDigit() || ch in " ._-()") ch else '_'
+        }.joinToString("").trim().trim('.').ifBlank { "download" }
+        val request = DownloadManager.Request(uri).apply {
+            setTitle(fileName)
+            setDescription(uri.host)
+            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            setAllowedNetworkTypes(DownloadManager.Request.NETWORK_WIFI or DownloadManager.Request.NETWORK_MOBILE)
+            setAllowedOverRoaming(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "IceDragonHub/$fileName")
+            } else {
+                // Avoid legacy broad storage permission on old Android versions.
+                setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+        }
+        val id = manager.enqueue(request)
+        trackedDownloadIds().apply { add(id) }.also(::saveTrackedDownloadIds)
+        id
+    }.getOrNull()
+
+    private fun listDownloads(): List<Map<String, Any?>> {
+        val manager = downloadManager() ?: return emptyList()
+        val ids = trackedDownloadIds().toLongArray()
+        if (ids.isEmpty()) return emptyList()
+        val output = mutableListOf<Map<String, Any?>>()
+        manager.query(DownloadManager.Query().setFilterById(*ids)).use { cursor ->
+            val idCol = cursor.getColumnIndex(DownloadManager.COLUMN_ID)
+            val uriCol = cursor.getColumnIndex(DownloadManager.COLUMN_URI)
+            val titleCol = cursor.getColumnIndex(DownloadManager.COLUMN_TITLE)
+            val statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            val reasonCol = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+            val totalCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val downloadedCol = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val localUriCol = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+            while (cursor.moveToNext()) {
+                val status = if (statusCol >= 0) cursor.getInt(statusCol) else DownloadManager.STATUS_FAILED
+                val statusName = when (status) {
+                    DownloadManager.STATUS_PENDING -> "pending"
+                    DownloadManager.STATUS_RUNNING -> "running"
+                    DownloadManager.STATUS_PAUSED -> "paused"
+                    DownloadManager.STATUS_SUCCESSFUL -> "completed"
+                    else -> "failed"
+                }
+                output.add(mapOf(
+                    "id" to if (idCol >= 0) cursor.getLong(idCol) else -1L,
+                    "url" to if (uriCol >= 0) cursor.getString(uriCol).orEmpty() else "",
+                    "title" to if (titleCol >= 0) cursor.getString(titleCol).orEmpty() else "",
+                    "status" to statusName,
+                    "reason" to if (reasonCol >= 0) cursor.getInt(reasonCol) else 0,
+                    "totalBytes" to if (totalCol >= 0) cursor.getLong(totalCol) else -1L,
+                    "downloadedBytes" to if (downloadedCol >= 0) cursor.getLong(downloadedCol) else 0L,
+                    "localUri" to if (localUriCol >= 0) cursor.getString(localUriCol).orEmpty() else "",
+                ))
+            }
+        }
+        return output.sortedByDescending { it["id"] as? Long ?: 0L }
+    }
+
+    private fun cancelDownload(id: Long): Boolean = runCatching {
+        if (id <= 0L) return false
+        val removed = (downloadManager()?.remove(id) ?: 0) > 0
+        forgetDownload(id)
+        removed
+    }.getOrDefault(false)
+
+    private fun forgetDownload(id: Long): Boolean {
+        if (id <= 0L) return false
+        val ids = trackedDownloadIds()
+        val removed = ids.remove(id)
+        if (removed) saveTrackedDownloadIds(ids)
+        return removed
+    }
+
+    private fun openDownload(id: Long): Boolean = runCatching {
+        val manager = downloadManager() ?: return false
+        val uri = manager.getUriForDownloadedFile(id) ?: return false
+        val mime = manager.getMimeTypeForDownloadedFile(id) ?: "*/*"
+        val path = if (uri.scheme == "file") uri.path.orEmpty() else ""
+        openFile(path, uri.toString(), mime)
+    }.getOrDefault(false)
 
     private fun inBackground(result: Result, work: () -> Any?) {
         worker.execute {
@@ -337,12 +489,15 @@ class MainActivity : FlutterActivity() {
         val pm = packageManager
         @Suppress("DEPRECATION")
         val apps = pm.getInstalledApplications(0)
-        for (app in apps) {
-            val pkg = app.packageName
-            if (pkg == packageName || pkg in exclude) continue
-            if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
-            if ((app.flags and ApplicationInfo.FLAG_PERSISTENT) != 0) continue
-            runCatching { am.killBackgroundProcesses(pkg) }
+        // Android 14+ limits third-party apps to killing only their own processes.
+        if (Build.VERSION.SDK_INT < 34) {
+            for (app in apps) {
+                val pkg = app.packageName
+                if (pkg == packageName || pkg in exclude) continue
+                if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
+                if ((app.flags and ApplicationInfo.FLAG_PERSISTENT) != 0) continue
+                runCatching { am.killBackgroundProcesses(pkg) }
+            }
         }
         System.gc()
         val afterRunning = runCatching {
@@ -842,6 +997,8 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val UNINSTALL_REQUEST = 10
+        private const val DOWNLOAD_PREFS = "hub_downloads"
+        private const val DOWNLOAD_IDS_KEY = "tracked_ids"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val HUB_KEY_ALIAS = "icedragon_hub_secrets_v1"
         private const val HUB_SECURE_PREFS = "hub_secure"
