@@ -139,14 +139,8 @@ jobs:
           flutter pub get
           mkdir -p out
           if ! flutter build apk --release --split-per-abi --verbose > build_log.txt 2>&1; then
-            tail -n 60 build_log.txt
-            python3 -c "
-            with open('build_log.txt', 'r', errors='replace') as f:
-                lines = [l.strip() for l in f.readlines() if l.strip()]
-            err_lines = [l for l in lines if 'error:' in l.lower() or 'failure:' in l.lower() or 'exception' in l.lower()]
-            summary = ' | '.join(err_lines[-10:]) if err_lines else ' | '.join(lines[-15:])
-            print(f'::error title=Gradle Build Error::{summary}')
-            "
+            tail -n 80 build_log.txt
+            python3 -c "import pathlib; ls=[l.strip() for l in pathlib.Path('build_log.txt').read_text(errors='replace').splitlines() if l.strip()]; es=[l for l in ls if any(k in l.lower() for k in ('e:', 'error:', 'failure:', 'exception'))]; print('::error title=Gradle Build Error::' + ' | '.join((es[-10:] or ls[-15:])))"
             exit 1
           fi
           for abi in arm64-v8a armeabi-v7a x86_64; do

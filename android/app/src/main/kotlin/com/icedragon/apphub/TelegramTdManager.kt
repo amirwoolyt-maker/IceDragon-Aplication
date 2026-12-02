@@ -2,17 +2,18 @@ package com.icedragon.apphub
 
 import android.content.Context
 import android.net.Uri
-import io.github.tdlibx.tdl.TdApi
-import io.github.tdlibx.tdl.TdClient
+import io.github.tdlibandroid.ktx.TdClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -60,9 +61,19 @@ class TelegramTdManager(private val context: Context) {
     @Volatile
     private var botChatId: Long = 0L
 
+    @Volatile
+    private var pendingReinit: Boolean = false
+
     private val fileStates = ConcurrentHashMap<Int, TdApi.File>()
     private val exportedUris = ConcurrentHashMap<Int, String>()
     private val requestedNames = ConcurrentHashMap<Int, String>()
+
+    init {
+        val (id, hash) = resolveCredentials()
+        if (id > 0 && hash.isNotBlank()) {
+            start(id, hash)
+        }
+    }
 
     data class ProxyProfile(
         val id: String,
@@ -156,8 +167,10 @@ class TelegramTdManager(private val context: Context) {
 
         lastError = ""
         authState = "connecting"
+        connectionState = "connecting"
         try {
-            val tdDir = File(context.filesDir, "tdlib_session").apply { mkdirs() }
+            System.loadLibrary("tdjni")
+            val tdDir = File(context.filesDir, "tdlib").apply { mkdirs() }
             val tdClient = TdClient(
                 filesDir = tdDir.absolutePath,
                 apiId = apiId,
@@ -250,9 +263,11 @@ class TelegramTdManager(private val context: Context) {
         requestedNames.clear()
         DownloadForegroundService.updateSource(context, "tg", 0)
         if (c != null) {
+            pendingReinit = true
             runCatching {
                 runBlocking(Dispatchers.IO) {
                     withTimeout(6_000L) {
+                        c.awaitInit()
                         if (authState == "ready") {
                             c.send(TdApi.LogOut())
                         } else {
@@ -270,7 +285,7 @@ class TelegramTdManager(private val context: Context) {
         meName = ""
         meChatId = 0L
         botChatId = 0L
-        runCatching { File(context.filesDir, "tdlib_session").deleteRecursively() }
+        runCatching { File(context.filesDir, "tdlib").deleteRecursively() }
         return true
     }
 
@@ -616,6 +631,7 @@ class TelegramTdManager(private val context: Context) {
         if (server.isBlank() || port <= 0 || type.isBlank()) return
         val proxyType = buildProxyType(type, user, pass, secret) ?: return
         runCatching {
+            tdClient.awaitInit()
             tdClient.send(TdApi.AddProxy(TdApi.Proxy(server, port, proxyType), true, ""))
         }
     }
@@ -752,10 +768,16 @@ class TelegramTdManager(private val context: Context) {
         return try {
             runBlocking(Dispatchers.IO) {
                 withTimeout(timeoutMs) {
+                    c.awaitInit()
                     c.send(block())
                 }
             }
             null
+        } catch (_: TimeoutCancellationException) {
+            val friendly =
+                "پاسخی از سرور تلگرام دریافت نشد. اگر بدون فیلترشکن هستید، VPN روشن کنید یا از بخش پروکسی استفاده کنید."
+            lastError = friendly
+            friendly
         } catch (t: Throwable) {
             val friendly = friendlyError(t.message)
             lastError = friendly
@@ -812,14 +834,26 @@ class TelegramTdManager(private val context: Context) {
             is TdApi.AuthorizationStateReady -> {
                 lastError = ""
                 passwordHint = ""
+                scope.launch {
+                    runCatching {
+                        val me = client?.send(TdApi.GetMe()) as? TdApi.User
+                        if (me != null) {
+                            meChatId = me.id
+                            meName = listOf(me.firstName, me.lastName).filter { it.isNotBlank() }.joinToString(" ")
+                        }
+                    }
+                }
                 "ready"
             }
             is TdApi.AuthorizationStateWaitTdlibParameters -> "wait_params"
             is TdApi.AuthorizationStateClosed -> {
-                client = null
-                val (id, hash) = resolveCredentials()
-                if (id > 0 && hash.isNotBlank()) {
-                    scope.launch { start(id, hash) }
+                if (pendingReinit) {
+                    pendingReinit = false
+                    client = null
+                    val (id, hash) = resolveCredentials()
+                    if (id > 0 && hash.isNotBlank()) {
+                        scope.launch { start(id, hash) }
+                    }
                 }
                 "closed"
             }

@@ -536,8 +536,8 @@ class ChunkedDownloader(private val context: Context) {
         val cType = conn.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
         if (cType == "text/html") {
             val html = runCatching {
-                conn.inputStream.use { it.readBytes().take(262_144).toByteArray() }
-                    .toString(StandardCharsets.UTF_8)
+                val bytes = conn.inputStream.use { it.readBytes().take(262_144).toByteArray() }
+                String(bytes, StandardCharsets.UTF_8)
             }.getOrDefault("")
             conn.disconnect()
             val links = extractDownloadableLinksFromHtml(probe.finalUrl, html)

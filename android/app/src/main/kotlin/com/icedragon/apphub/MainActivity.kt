@@ -734,11 +734,11 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= 33) {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 this,
-                android.Manifest.permission.POST_NOTIFICATIONS,
+                "android.permission.POST_NOTIFICATIONS",
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 runCatching {
-                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 901)
+                    requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 901)
                 }
             }
         }
