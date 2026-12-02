@@ -91,10 +91,14 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                         colors: [DarkGlassPalette.cyan, DarkGlassPalette.purple],
                       ),
                     ),
-                    child: const Icon(
-                      Icons.ac_unit_rounded,
-                      color: Colors.white,
-                      size: 26,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.asset(
+                        'assets/omnix_logo.png',
+                        width: 48,
+                        height: 48,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -120,7 +124,7 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                   ),
                   const SizedBox(width: 8),
                   const IcePillBadge(
-                    text: 'v1.1.0',
+                    text: 'v1.0.0',
                     color: DarkGlassPalette.cyan,
                   ),
                 ],
@@ -162,25 +166,45 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  SegmentedButton<ThemeMode>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        label: Text(s.themeDark),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        label: Text(s.themeLight),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.system,
-                        label: Text(s.themeSystem),
-                      ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in [
+                        (
+                          theme: AppVisualTheme.midnight,
+                          label: s.themeDark,
+                          icon: Icons.dark_mode_rounded,
+                        ),
+                        (
+                          theme: AppVisualTheme.light,
+                          label: s.themeLight,
+                          icon: Icons.light_mode_rounded,
+                        ),
+                        (
+                          theme: AppVisualTheme.system,
+                          label: s.themeSystem,
+                          icon: Icons.brightness_auto_rounded,
+                        ),
+                        (
+                          theme: AppVisualTheme.christmas,
+                          label: s.themeChristmas,
+                          icon: Icons.park_rounded,
+                        ),
+                        (
+                          theme: AppVisualTheme.halloween,
+                          label: s.themeHalloween,
+                          icon: Icons.nights_stay_rounded,
+                        ),
+                      ])
+                        ChoiceChip(
+                          avatar: Icon(opt.icon, size: 16),
+                          label: Text(opt.label),
+                          selected: widget.settings.visualTheme == opt.theme,
+                          onSelected: (_) =>
+                              widget.settings.update(visualTheme: opt.theme),
+                        ),
                     ],
-                    selected: {widget.settings.themeMode},
-                    onSelectionChanged: (v) =>
-                        widget.settings.update(themeMode: v.first),
                   ),
                 ],
               ),
@@ -415,32 +439,102 @@ class _HubSettingsPageState extends State<HubSettingsPage> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (_keyCtrl.text.isNotEmpty)
-                        TextButton(
-                          onPressed: () async {
-                            setState(() => _keyCtrl.clear());
-                            await hub.setGeminiApiKey('');
-                          },
-                          child: Text(s.delete),
-                        ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          await hub.setGeminiApiKey(_keyCtrl.text);
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                            SnackBar(
-                              content: Text(s.done),
-                              behavior: SnackBarBehavior.floating,
+                  Builder(
+                    builder: (_) {
+                      final provider = aiProviderById(hub.repo.aiProviderId);
+                      final modelIds = <String>{
+                        'auto',
+                        if (hub.repo.aiModel.isNotEmpty) hub.repo.aiModel,
+                        ...(hub.discoveredAiModels[hub.repo.aiProviderId] ??
+                            const <String>[]),
+                        ...provider.fallbackModels,
+                      }.toList(growable: false);
+                      final selectedModel =
+                          modelIds.contains(hub.repo.aiModel)
+                          ? hub.repo.aiModel
+                          : 'auto';
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          DropdownButtonFormField<String>(
+                            initialValue: selectedModel,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText: s.aiModelLabel,
                             ),
-                          );
-                        },
-                        child: Text(s.save),
-                      ),
-                    ],
+                            items: [
+                              for (final m in modelIds)
+                                DropdownMenuItem(
+                                  value: m,
+                                  child: Text(
+                                    m == 'auto' ? s.aiAutoBestModel : m,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) hub.setAiModel(v);
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              if (_keyCtrl.text.trim().isNotEmpty)
+                                OutlinedButton.icon(
+                                  onPressed: hub.loadingAiModels
+                                      ? null
+                                      : () async {
+                                          await hub.setGeminiApiKey(
+                                            _keyCtrl.text,
+                                          );
+                                          await hub.discoverAiModels();
+                                        },
+                                  icon: hub.loadingAiModels
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.auto_awesome_rounded,
+                                          size: 16,
+                                        ),
+                                  label: Text(s.aiRefreshModels),
+                                ),
+                              if (_keyCtrl.text.isNotEmpty)
+                                TextButton(
+                                  onPressed: () async {
+                                    setState(() => _keyCtrl.clear());
+                                    await hub.setGeminiApiKey('');
+                                  },
+                                  child: Text(s.delete),
+                                ),
+                              FilledButton(
+                                onPressed: () async {
+                                  await hub.setGeminiApiKey(_keyCtrl.text);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.maybeOf(
+                                    context,
+                                  )?.showSnackBar(
+                                    SnackBar(
+                                      content: Text(s.done),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                },
+                                child: Text(s.save),
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

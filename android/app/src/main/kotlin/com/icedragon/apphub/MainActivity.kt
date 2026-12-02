@@ -76,10 +76,40 @@ class MainActivity : FlutterActivity() {
                     pendingSharedText = null
                 }
                 "downloadEnqueue" -> {
+                    maybeRequestNotificationPermission()
                     val url = call.argument<String>("url") ?: ""
                     val title = call.argument<String>("title") ?: ""
                     val connections = call.argument<Number>("connections")?.toInt() ?: 4
-                    result.success(chunkedDownloader.enqueue(url, title, connections))
+                    val category = call.argument<String>("category") ?: ""
+                    val proxySpec = call.argument<String>("proxySpec") ?: ""
+                    result.success(chunkedDownloader.enqueue(url, title, connections, category, proxySpec))
+                }
+                "downloadEnqueueSystem" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val title = call.argument<String>("title") ?: ""
+                    result.success(enqueueDownload(url, title))
+                }
+                "setDownloadStorage" -> {
+                    val locationType = call.argument<String>("locationType") ?: "recommended"
+                    val customPath = call.argument<String>("customPath") ?: ""
+                    DownloadStorageHelper.saveStoragePreference(this, locationType, customPath)
+                    result.success(true)
+                }
+                "downloadRename" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    val title = call.argument<String>("title") ?: ""
+                    result.success(chunkedDownloader.renameTask(id, title))
+                }
+                "downloadSetCategory" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    val category = call.argument<String>("category") ?: ""
+                    result.success(chunkedDownloader.setCategory(id, category))
+                }
+                "downloadPauseAll" -> result.success(chunkedDownloader.pauseAll())
+                "downloadResumeAll" -> inBackground(result) { chunkedDownloader.resumeAll() }
+                "downloadDeleteWithFile" -> {
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    inBackground(result) { chunkedDownloader.deleteWithFile(id) || cancelDownload(id) }
                 }
                 "downloadList" -> inBackground(result) {
                     val chunked = chunkedDownloader.list()
@@ -172,6 +202,36 @@ class MainActivity : FlutterActivity() {
                     val parsed = runCatching { Uri.parse(localUri) }.getOrNull()
                     val path = if (parsed?.scheme == "file" || parsed?.scheme == null) parsed?.path ?: localUri else ""
                     result.success(openFile(path, localUri, mime))
+                }
+                "tgDeleteFile" -> {
+                    val fileId = call.argument<Number>("fileId")?.toInt() ?: 0
+                    val localUri = call.argument<String>("localUri") ?: ""
+                    inBackground(result) { telegramTd.deleteDownloadedFile(fileId, localUri) }
+                }
+                "tgAddProxyLinks" -> {
+                    val rawText = call.argument<String>("rawText") ?: ""
+                    inBackground(result) { telegramTd.addProxyLinksBatch(rawText) }
+                }
+                "tgListProxies" -> result.success(telegramTd.listProxies())
+                "tgTestProxies" -> inBackground(result) { telegramTd.testAndSelectBestProxy() }
+                "tgActivateProxy" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    inBackground(result) { telegramTd.activateProxyById(id) }
+                }
+                "tgRemoveProxy" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    inBackground(result) { telegramTd.removeProxyById(id) }
+                }
+                "openExternalUrl" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    result.success(
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            true
+                        }.getOrDefault(false),
+                    )
                 }
                 "requestMediaPermissions" -> requestMediaPermissions(result)
                 "hasMediaPermissions" -> result.success(hasMediaPermissions())
@@ -642,6 +702,15 @@ class MainActivity : FlutterActivity() {
                 runCatching { am.killBackgroundProcesses(pkg) }
             }
         }
+        val cutoff = System.currentTimeMillis() - 600_000L
+        var cleanedCaches = 0
+        listOfNotNull(cacheDir, externalCacheDir).forEach { dir ->
+            dir.listFiles()?.forEach { child ->
+                if (child.isFile && child.lastModified() < cutoff && child.delete()) {
+                    cleanedCaches++
+                }
+            }
+        }
         System.gc()
         val afterRunning = runCatching {
             am.runningAppProcesses
@@ -650,7 +719,7 @@ class MainActivity : FlutterActivity() {
         }.getOrNull() ?: emptySet()
         val confirmedStopped = beforeRunning.count { pkg ->
             pkg != packageName && pkg !in exclude && pkg !in afterRunning
-        }
+        } + cleanedCaches
         val afterInfo = ActivityManager.MemoryInfo()
         am.getMemoryInfo(afterInfo)
         return mapOf(
@@ -659,6 +728,20 @@ class MainActivity : FlutterActivity() {
             "totalBytes" to afterInfo.totalMem,
             "touchedCount" to confirmedStopped,
         )
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 901)
+                }
+            }
+        }
     }
 
     private fun openUsageAccessSettings(): Boolean = runCatching {

@@ -3,6 +3,25 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+/// Visual themes including Midnight, Light, System, Christmas, and Halloween.
+enum AppVisualTheme {
+  midnight('dark'),
+  light('light'),
+  system('system'),
+  christmas('christmas'),
+  halloween('halloween');
+
+  const AppVisualTheme(this.key);
+  final String key;
+
+  static AppVisualTheme fromKey(String key) {
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return AppVisualTheme.midnight;
+  }
+}
+
 /// Standalone application UI preferences (language and theme mode).
 class HubAppSettings extends ChangeNotifier {
   HubAppSettings({this.file});
@@ -12,6 +31,7 @@ class HubAppSettings extends ChangeNotifier {
   /// `'en'`, `'fa'`, or `''` (system locale).
   String language = '';
   ThemeMode themeMode = ThemeMode.dark;
+  AppVisualTheme visualTheme = AppVisualTheme.midnight;
   Future<void> _saveTail = Future.value();
 
   static Future<HubAppSettings> load(String dataDir) async {
@@ -27,9 +47,10 @@ class HubAppSettings extends ChangeNotifier {
       if (raw is! Map<String, Object?>) return s;
       if (raw['language'] case final String lang) s.language = lang;
       if (raw['theme'] case final String theme) {
-        s.themeMode = switch (theme) {
-          'light' => ThemeMode.light,
-          'system' => ThemeMode.system,
+        s.visualTheme = AppVisualTheme.fromKey(theme);
+        s.themeMode = switch (s.visualTheme) {
+          AppVisualTheme.light => ThemeMode.light,
+          AppVisualTheme.system => ThemeMode.system,
           _ => ThemeMode.dark,
         };
       }
@@ -41,14 +62,31 @@ class HubAppSettings extends ChangeNotifier {
     return s;
   }
 
-  Future<void> update({String? language, ThemeMode? themeMode}) async {
+  Future<void> update({
+    String? language,
+    ThemeMode? themeMode,
+    AppVisualTheme? visualTheme,
+  }) async {
     var changed = false;
     if (language != null && language != this.language) {
       this.language = language;
       changed = true;
     }
-    if (themeMode != null && themeMode != this.themeMode) {
+    if (visualTheme != null && visualTheme != this.visualTheme) {
+      this.visualTheme = visualTheme;
+      this.themeMode = switch (visualTheme) {
+        AppVisualTheme.light => ThemeMode.light,
+        AppVisualTheme.system => ThemeMode.system,
+        _ => ThemeMode.dark,
+      };
+      changed = true;
+    } else if (themeMode != null && themeMode != this.themeMode) {
       this.themeMode = themeMode;
+      this.visualTheme = switch (themeMode) {
+        ThemeMode.light => AppVisualTheme.light,
+        ThemeMode.system => AppVisualTheme.system,
+        ThemeMode.dark => AppVisualTheme.midnight,
+      };
       changed = true;
     }
     if (!changed) return;
@@ -69,11 +107,7 @@ class HubAppSettings extends ChangeNotifier {
       await f.writeAsString(
         const JsonEncoder.withIndent('  ').convert({
           'language': language,
-          'theme': switch (themeMode) {
-            ThemeMode.light => 'light',
-            ThemeMode.system => 'system',
-            ThemeMode.dark => 'dark',
-          },
+          'theme': visualTheme.key,
         }),
       );
     } on FileSystemException {

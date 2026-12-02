@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../hub_settings.dart';
+
 /// IceDragon Glass palette for Dark Midnight Ice & Light Frosted Ice themes.
 abstract final class DarkGlassPalette {
   // Calm surfaces keep the interface legible and make content the visual focus.
@@ -301,7 +303,102 @@ ThemeData buildLightGlassTheme([String? fontFamily]) {
   );
 }
 
-/// Clean, low-contrast page background that keeps focus on app content.
+ThemeData buildChristmasGlassTheme([String? fontFamily]) {
+  const bgBottom = Color(0xFF071112);
+  const card = Color(0xFF102421);
+  const border = Color(0xFF1F423B);
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF10B981),
+    brightness: Brightness.dark,
+  ).copyWith(
+    primary: const Color(0xFF34D399),
+    secondary: const Color(0xFFFF4D6D),
+    tertiary: const Color(0xFFFBBF24),
+    surface: bgBottom,
+    surfaceContainer: card,
+    surfaceContainerHigh: const Color(0xFF17312D),
+    surfaceContainerHighest: const Color(0xFF1E3E38),
+    onSurface: Colors.white,
+    onSurfaceVariant: const Color(0xFFB5CEC8),
+    outline: border,
+    outlineVariant: border,
+  );
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+    fontFamily: fontFamily,
+  );
+  return _finishGlassTheme(
+    base,
+    dark: true,
+    scaffoldBg: bgBottom,
+    navBg: const Color(0xEA081513),
+    menuBg: card,
+    borderColor: border,
+    inputFill: Colors.white.withValues(alpha: 0.06),
+    textMuted: const Color(0xFFB5CEC8),
+  );
+}
+
+ThemeData buildHalloweenGlassTheme([String? fontFamily]) {
+  const bgBottom = Color(0xFF0D0716);
+  const card = Color(0xFF1C102B);
+  const border = Color(0xFF372254);
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFFFF7A18),
+    brightness: Brightness.dark,
+  ).copyWith(
+    primary: const Color(0xFFFF8C2B),
+    secondary: const Color(0xFFC084FC),
+    tertiary: const Color(0xFFA3E635),
+    surface: bgBottom,
+    surfaceContainer: card,
+    surfaceContainerHigh: const Color(0xFF26173A),
+    surfaceContainerHighest: const Color(0xFF311E49),
+    onSurface: Colors.white,
+    onSurfaceVariant: const Color(0xFFCBB8DE),
+    outline: border,
+    outlineVariant: border,
+  );
+  final base = ThemeData(
+    useMaterial3: true,
+    brightness: Brightness.dark,
+    colorScheme: scheme,
+    fontFamily: fontFamily,
+  );
+  return _finishGlassTheme(
+    base,
+    dark: true,
+    scaffoldBg: bgBottom,
+    navBg: const Color(0xEC0E0817),
+    menuBg: card,
+    borderColor: border,
+    inputFill: Colors.white.withValues(alpha: 0.06),
+    textMuted: const Color(0xFFCBB8DE),
+  );
+}
+
+/// Propagates the active [AppVisualTheme] into backdrops cleanly.
+class OmnixThemeScope extends InheritedWidget {
+  const OmnixThemeScope({
+    super.key,
+    required this.visualTheme,
+    required super.child,
+  });
+
+  final AppVisualTheme visualTheme;
+
+  static AppVisualTheme of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<OmnixThemeScope>()?.visualTheme ??
+      AppVisualTheme.midnight;
+
+  @override
+  bool updateShouldNotify(covariant OmnixThemeScope oldWidget) =>
+      oldWidget.visualTheme != visualTheme;
+}
+
+/// Clean, low-contrast page background that adapts to Midnight, Light, Christmas, and Halloween.
 class IceDragonBackdrop extends StatelessWidget {
   const IceDragonBackdrop({super.key, required this.child});
 
@@ -310,21 +407,107 @@ class IceDragonBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final visual = OmnixThemeScope.of(context);
+    final colors = switch (visual) {
+      AppVisualTheme.christmas => const [Color(0xFF0A1E1A), Color(0xFF1A0B14), Color(0xFF071112)],
+      AppVisualTheme.halloween => const [Color(0xFF1B0D2E), Color(0xFF23110B), Color(0xFF0D0716)],
+      _ => dark
+          ? const [DarkGlassPalette.bgTop, DarkGlassPalette.bgBottom]
+          : const [DarkGlassPalette.lightBgTop, DarkGlassPalette.lightBgBottom],
+    };
+
     return Stack(
       fit: StackFit.expand,
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
-            color: dark ? DarkGlassPalette.bgBottom : DarkGlassPalette.lightBgBottom,
+            color: colors.last,
             gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: dark
-                  ? const [DarkGlassPalette.bgTop, DarkGlassPalette.bgBottom]
-                  : const [DarkGlassPalette.lightBgTop, DarkGlassPalette.lightBgBottom],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: colors,
             ),
           ),
         ),
+        if (visual == AppVisualTheme.christmas) ...[
+          Positioned(
+            top: -50,
+            right: -40,
+            child: IgnorePointer(
+              child: Container(
+                width: 190,
+                height: 190,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFF34D399).withValues(alpha: 0.16),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 40,
+            left: -50,
+            child: IgnorePointer(
+              child: Container(
+                width: 210,
+                height: 210,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFFFF4D6D).withValues(alpha: 0.14),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ] else if (visual == AppVisualTheme.halloween) ...[
+          Positioned(
+            top: -50,
+            left: -40,
+            child: IgnorePointer(
+              child: Container(
+                width: 210,
+                height: 210,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFFFF7A18).withValues(alpha: 0.18),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 30,
+            right: -40,
+            child: IgnorePointer(
+              child: Container(
+                width: 190,
+                height: 190,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFFC084FC).withValues(alpha: 0.16),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
         child,
       ],
     );

@@ -196,21 +196,31 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Container(
-                          width: 28,
-                          height: 28,
+                          width: 32,
+                          height: 32,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(9),
-                            gradient: const LinearGradient(
-                              colors: [
-                                DarkGlassPalette.cyan,
-                                DarkGlassPalette.purple,
-                              ],
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: DarkGlassPalette.cyan.withValues(alpha: 0.45),
                             ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: DarkGlassPalette.cyan.withValues(alpha: 0.2),
+                                blurRadius: 8,
+                              ),
+                            ],
                           ),
-                          child: const Icon(
-                            Icons.apps_rounded,
-                            size: 16,
-                            color: Colors.white,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: Image.asset(
+                              'assets/omnix_logo.png',
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => const Icon(
+                                Icons.bolt_rounded,
+                                size: 18,
+                                color: DarkGlassPalette.cyan,
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 9),
@@ -243,31 +253,12 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                     ),
               actions: [
               IconButton(
-                tooltip: s.scanUpdates,
-                onPressed: hub.scanningUpdates
-                    ? null
-                    : () async {
-                        final found = await hub.scanUpdates(
-                          hl: s.isFa ? 'fa' : 'en',
-                        );
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(
-                            content: Text(s.updatesFoundCount(found.length)),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                icon: hub.scanningUpdates
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Badge(
-                        isLabelVisible: updatePkgs.isNotEmpty,
-                        label: Text('${updatePkgs.length}'),
-                        child: const Icon(Icons.system_update_rounded),
-                      ),
+                tooltip: s.tr('Phone Speed Boost', 'اسپید بوست گوشی'),
+                onPressed: () => showPhoneSpeedBoostDialog(context, hub),
+                icon: const Icon(
+                  Icons.rocket_launch_rounded,
+                  color: DarkGlassPalette.cyan,
+                ),
               ),
               IconButton(
                 tooltip: s.multiSelect,
@@ -288,9 +279,43 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                   icon: const Icon(Icons.settings_outlined),
                 ),
               PopupMenuButton<String>(
+                tooltip: s.tr('More options', 'گزینه‌های بیشتر'),
                 onSelected: (value) async {
                   if (value == 'system') {
-                    setState(() => _showSystem = !_showSystem);
+                    final next = !_showSystem;
+                    setState(() => _showSystem = next);
+                    final count = hub.installedApps
+                        .where((a) => next || !a.system)
+                        .length;
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          next
+                              ? s.tr(
+                                  'System apps shown ($count total apps)',
+                                  'برنامه‌های سیستمی فعال شد (تعداد کل: $count برنامه)',
+                                )
+                              : s.tr(
+                                  'System apps hidden ($count user apps)',
+                                  'برنامه‌های سیستمی مخفی شد ($count برنامه کاربری)',
+                                ),
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  } else if (value == 'scan_updates' && !hub.scanningUpdates) {
+                    final found = await hub.scanUpdates(
+                      hl: s.isFa ? 'fa' : 'en',
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(s.updatesFoundCount(found.length)),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
                   } else if (value == 'new_cat') {
                     showCreateCategoryDialog(context, hub);
                   } else if (value == 'storage') {
@@ -311,30 +336,103 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                       ),
                     );
                   } else if (value == 'refresh') {
-                    hub.refreshInstalledApps();
+                    await hub.refreshInstalledApps();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          s.tr(
+                            'Reloaded ${hub.installedApps.length} installed packages',
+                            'لیست برنامه‌ها بازخوانی شد (${hub.installedApps.length} پکیج)',
+                          ),
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
                   }
                 },
                 itemBuilder: (ctx) => [
                   PopupMenuItem<String>(
+                    value: 'system',
+                    child: Row(
+                      children: [
+                        Icon(
+                          _showSystem
+                              ? Icons.check_circle_rounded
+                              : Icons.android_rounded,
+                          size: 19,
+                          color: _showSystem
+                              ? DarkGlassPalette.mint
+                              : Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(s.systemApps)),
+                        if (_showSystem)
+                          const Icon(
+                            Icons.check_rounded,
+                            size: 17,
+                            color: DarkGlassPalette.mint,
+                          ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'scan_updates',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.system_update_alt_rounded, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${s.scanUpdates} (${updatePkgs.length})',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
                     value: 'storage',
-                    child: Text(s.manageStorageAction),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cleaning_services_rounded, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(s.manageStorageAction)),
+                      ],
+                    ),
                   ),
                   PopupMenuItem<String>(
                     value: 'categorize',
-                    child: Text(s.autoCategorize),
-                  ),
-                  CheckedPopupMenuItem<String>(
-                    value: 'system',
-                    checked: _showSystem,
-                    child: Text(s.systemApps),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.auto_fix_high_rounded, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(s.autoCategorize)),
+                      ],
+                    ),
                   ),
                   PopupMenuItem<String>(
                     value: 'new_cat',
-                    child: Text(s.newCategory),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.create_new_folder_outlined, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(s.newCategory)),
+                      ],
+                    ),
                   ),
                   PopupMenuItem<String>(
                     value: 'refresh',
-                    child: Text(s.refresh),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.refresh_rounded, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            s.tr('Reload app list', 'بازخوانی لیست اپ‌ها'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -396,6 +494,15 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                                 selected: _updatesOnly,
                                 onSelected: (v) =>
                                     setState(() => _updatesOnly = v),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 6),
+                              child: FilterChip(
+                                label: Text(s.systemApps),
+                                selected: _showSystem,
+                                onSelected: (v) =>
+                                    setState(() => _showSystem = v),
                               ),
                             ),
                             for (final cat in hub.repo.categories)

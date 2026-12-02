@@ -358,8 +358,9 @@ class _StoreHubPageState extends State<StoreHubPage> {
                           dark: dark,
                           accentColor: DarkGlassPalette.cyan,
                           padding: const EdgeInsets.all(22),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
                                 width: 68,
@@ -408,14 +409,26 @@ class _StoreHubPageState extends State<StoreHubPage> {
                                           'photo editor',
                                           'video editor',
                                           'AI assistant',
+                                          'christmas',
+                                          'halloween',
                                         ])
                                     ActionChip(
                                       label: Text(sample),
                                       onPressed: () => _runSearch(sample),
                                     ),
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.park_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(s.seasonalStoresTitle),
+                                    onPressed: () =>
+                                        _runSearch('christmas halloween'),
+                                  ),
                                 ],
                               ),
                             ],
+                          ),
                           ),
                         ),
                       ),

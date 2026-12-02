@@ -23,87 +23,110 @@ class AiProviderSpec {
     required this.id,
     required this.label,
     required this.endpoint,
-    required this.model,
+    required this.modelsEndpoint,
+    required this.fallbackModels,
     required this.keyHint,
   });
 
   final String id;
   final String label;
   final String endpoint;
-  final String model;
+  final String modelsEndpoint;
+  final List<String> fallbackModels;
   final String keyHint;
+
+  String get model => fallbackModels.first;
 }
 
 const List<AiProviderSpec> supportedAiProviders = [
   AiProviderSpec(
     id: 'gemini',
-    label: 'Google Gemini (2.5 Flash)',
+    label: 'Google Gemini',
     endpoint:
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-    model: 'gemini-2.5-flash',
+    modelsEndpoint:
+        'https://generativelanguage.googleapis.com/v1beta/models',
+    fallbackModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
     keyHint: 'AIza...',
   ),
   AiProviderSpec(
     id: 'openai',
-    label: 'OpenAI (GPT-4o Mini)',
+    label: 'OpenAI ChatGPT',
     endpoint: 'https://api.openai.com/v1/chat/completions',
-    model: 'gpt-4o-mini',
+    modelsEndpoint: 'https://api.openai.com/v1/models',
+    fallbackModels: ['gpt-4.1-mini', 'gpt-4o-mini', 'gpt-4o', 'o4-mini'],
     keyHint: 'sk-...',
   ),
   AiProviderSpec(
     id: 'anthropic',
-    label: 'Anthropic (Claude 3.5 Haiku)',
+    label: 'Anthropic Claude',
     endpoint: 'https://api.anthropic.com/v1/messages',
-    model: 'claude-3-5-haiku-latest',
+    modelsEndpoint: 'https://api.anthropic.com/v1/models',
+    fallbackModels: [
+      'claude-sonnet-4-0',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
     keyHint: 'sk-ant-...',
   ),
   AiProviderSpec(
     id: 'grok',
-    label: 'xAI (Grok 3 Mini)',
+    label: 'xAI Grok',
     endpoint: 'https://api.x.ai/v1/chat/completions',
-    model: 'grok-3-mini',
+    modelsEndpoint: 'https://api.x.ai/v1/models',
+    fallbackModels: ['grok-3', 'grok-3-mini', 'grok-2-latest'],
     keyHint: 'xai-...',
   ),
   AiProviderSpec(
     id: 'deepseek',
-    label: 'DeepSeek (V3 Chat)',
+    label: 'DeepSeek',
     endpoint: 'https://api.deepseek.com/chat/completions',
-    model: 'deepseek-chat',
+    modelsEndpoint: 'https://api.deepseek.com/models',
+    fallbackModels: ['deepseek-chat', 'deepseek-reasoner'],
     keyHint: 'sk-...',
   ),
   AiProviderSpec(
     id: 'mistral',
-    label: 'Mistral AI (Small)',
+    label: 'Mistral AI',
     endpoint: 'https://api.mistral.ai/v1/chat/completions',
-    model: 'mistral-small-latest',
+    modelsEndpoint: 'https://api.mistral.ai/v1/models',
+    fallbackModels: ['mistral-large-latest', 'mistral-small-latest'],
     keyHint: '...',
   ),
   AiProviderSpec(
     id: 'groq',
-    label: 'Groq (Llama 3.3 70B)',
+    label: 'Groq',
     endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-    model: 'llama-3.3-70b-versatile',
+    modelsEndpoint: 'https://api.groq.com/openai/v1/models',
+    fallbackModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
     keyHint: 'gsk_...',
   ),
   AiProviderSpec(
     id: 'openrouter',
-    label: 'OpenRouter (Multi-Model)',
+    label: 'OpenRouter',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    model: 'google/gemini-2.5-flash',
+    modelsEndpoint: 'https://openrouter.ai/api/v1/models',
+    fallbackModels: [
+      'google/gemini-2.5-flash',
+      'openai/gpt-4o-mini',
+      'deepseek/deepseek-chat',
+    ],
     keyHint: 'sk-or-...',
   ),
   AiProviderSpec(
     id: 'perplexity',
-    label: 'Perplexity (Sonar)',
+    label: 'Perplexity',
     endpoint: 'https://api.perplexity.ai/chat/completions',
-    model: 'sonar',
+    modelsEndpoint: '',
+    fallbackModels: ['sonar-pro', 'sonar'],
     keyHint: 'pplx-...',
   ),
   AiProviderSpec(
     id: 'cohere',
-    label: 'Cohere (Command R+)',
+    label: 'Cohere',
     endpoint: 'https://api.cohere.com/compatibility/v1/chat/completions',
-    model: 'command-r-plus',
+    modelsEndpoint: 'https://api.cohere.com/v1/models',
+    fallbackModels: ['command-a-03-2025', 'command-r-plus'],
     keyHint: '...',
   ),
 ];
@@ -503,6 +526,7 @@ class AppIntelligence {
     required bool fa,
     String geminiApiKey = '',
     String aiProviderId = 'gemini',
+    String aiModel = 'auto',
     String? proxyAddress,
   }) async {
     final trimmed = userNeed.trim();
@@ -534,28 +558,41 @@ class AppIntelligence {
     var usedGemini = false;
     var suggestedPackages = <String>[];
 
-    if (geminiApiKey.trim().isNotEmpty) {
-      final gemini = aiProviderId == 'gemini'
-          ? await _askGemini(
-              userNeed: trimmed,
-              device: device,
-              fa: fa,
-              apiKey: geminiApiKey.trim(),
-              proxyAddress: proxyAddress,
-            )
-          : await _askGenericProvider(
-              provider: aiProviderById(aiProviderId),
-              userNeed: trimmed,
-              device: device,
-              fa: fa,
-              apiKey: geminiApiKey.trim(),
-              proxyAddress: proxyAddress,
-            );
-      if (gemini != null) {
-        usedGemini = true;
-        if (gemini.summary.isNotEmpty) aiSummary = gemini.summary;
-        if (gemini.searchQuery.isNotEmpty) searchQuery = gemini.searchQuery;
-        suggestedPackages = gemini.packages;
+    final key = geminiApiKey.trim();
+    if (key.isNotEmpty) {
+      final spec = aiProviderById(aiProviderId);
+      final candidateModels = await _resolveCandidateModels(
+        spec: spec,
+        preferredModel: aiModel,
+        apiKey: key,
+        proxyAddress: proxyAddress,
+      );
+      for (final model in candidateModels) {
+        final advice = spec.id == 'gemini'
+            ? await _askGemini(
+                userNeed: trimmed,
+                device: device,
+                fa: fa,
+                apiKey: key,
+                modelName: model,
+                proxyAddress: proxyAddress,
+              )
+            : await _askGenericProvider(
+                provider: spec,
+                modelName: model,
+                userNeed: trimmed,
+                device: device,
+                fa: fa,
+                apiKey: key,
+                proxyAddress: proxyAddress,
+              );
+        if (advice != null) {
+          usedGemini = true;
+          if (advice.summary.isNotEmpty) aiSummary = advice.summary;
+          if (advice.searchQuery.isNotEmpty) searchQuery = advice.searchQuery;
+          suggestedPackages = advice.packages;
+          break;
+        }
       }
     }
 
@@ -655,11 +692,124 @@ class AppIntelligence {
     return false;
   }
 
+  /// Discovers available models directly from [providerId]'s API using [apiKey]
+  /// (falling back to curated flagship models if discovery fails).
+  Future<List<String>> fetchAvailableModels({
+    required String providerId,
+    required String apiKey,
+    String? proxyAddress,
+  }) async {
+    final spec = aiProviderById(providerId);
+    final key = apiKey.trim();
+    if (key.isEmpty || spec.modelsEndpoint.isEmpty || geminiEndpoint != null) {
+      return spec.fallbackModels;
+    }
+    final client = _clientFactory()
+      ..connectionTimeout = const Duration(seconds: 8);
+    if (proxyAddress != null && proxyAddress.trim().isNotEmpty) {
+      final p = proxyAddress.trim();
+      client.findProxy = (_) => 'PROXY $p; DIRECT';
+    }
+    try {
+      final uri = Uri.parse(spec.modelsEndpoint);
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+      if (spec.id == 'gemini') {
+        req.headers.set('x-goog-api-key', key);
+      } else if (spec.id == 'anthropic') {
+        req.headers
+          ..set('x-api-key', key)
+          ..set('anthropic-version', '2023-06-01');
+      } else {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+      }
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode != 200) return spec.fallbackModels;
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, Object?>) return spec.fallbackModels;
+
+      final out = <String>[];
+      if (spec.id == 'gemini') {
+        final rawList = decoded['models'];
+        if (rawList is List) {
+          for (final item in rawList) {
+            if (item is Map<String, Object?>) {
+              final methods = item['supportedGenerationMethods'];
+              final canGen = methods is List && methods.contains('generateContent');
+              final name = '${item['name'] ?? ''}'.replaceFirst('models/', '');
+              if (canGen && name.isNotEmpty && !name.contains('embedding')) {
+                out.add(name);
+              }
+            }
+          }
+        }
+      } else {
+        final rawList = decoded['data'] ?? decoded['models'];
+        if (rawList is List) {
+          for (final item in rawList) {
+            if (item is Map<String, Object?>) {
+              final id = '${item['id'] ?? item['name'] ?? ''}'.trim();
+              if (id.isEmpty) continue;
+              final low = id.toLowerCase();
+              if (low.contains('embed') ||
+                  low.contains('whisper') ||
+                  low.contains('tts') ||
+                  low.contains('dall-e') ||
+                  low.contains('moderation') ||
+                  low.contains('realtime') ||
+                  low.contains('audio')) {
+                continue;
+              }
+              out.add(id);
+            }
+          }
+        }
+      }
+      if (out.isEmpty) return spec.fallbackModels;
+      // Put known flagship / fast recommendations first while keeping all live models.
+      final ordered = <String>[];
+      for (final f in spec.fallbackModels) {
+        if (out.contains(f)) ordered.add(f);
+      }
+      for (final m in out) {
+        if (!ordered.contains(m)) ordered.add(m);
+      }
+      return ordered.take(25).toList();
+    } catch (_) {
+      return spec.fallbackModels;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<List<String>> _resolveCandidateModels({
+    required AiProviderSpec spec,
+    required String preferredModel,
+    required String apiKey,
+    String? proxyAddress,
+  }) async {
+    final trimmed = preferredModel.trim();
+    if (trimmed.isNotEmpty && trimmed != 'auto') {
+      return [
+        trimmed,
+        for (final m in spec.fallbackModels)
+          if (m != trimmed) m,
+      ];
+    }
+    final live = await fetchAvailableModels(
+      providerId: spec.id,
+      apiKey: apiKey,
+      proxyAddress: proxyAddress,
+    );
+    return live.take(3).toList();
+  }
+
   Future<_GeminiAdvice?> _askGemini({
     required String userNeed,
     required DeviceEnvironment device,
     required bool fa,
     required String apiKey,
+    required String modelName,
     String? proxyAddress,
   }) async {
     final client = _clientFactory()
@@ -673,7 +823,7 @@ class AppIntelligence {
           geminiEndpoint ??
           Uri.https(
             'generativelanguage.googleapis.com',
-            '/v1beta/models/gemini-2.5-flash:generateContent',
+            '/v1beta/models/$modelName:generateContent',
           );
       final req = await client.postUrl(uri).timeout(const Duration(seconds: 15));
       req.headers
@@ -736,6 +886,7 @@ class AppIntelligence {
 
   Future<_GeminiAdvice?> _askGenericProvider({
     required AiProviderSpec provider,
+    required String modelName,
     required String userNeed,
     required DeviceEnvironment device,
     required bool fa,
@@ -767,14 +918,14 @@ class AppIntelligence {
           '"packages" (array of up to 4 real Android package IDs like "com.niksoftware.snapseed").';
       final payload = provider.id == 'anthropic'
           ? {
-              'model': provider.model,
+              'model': modelName,
               'max_tokens': 512,
               'messages': [
                 {'role': 'user', 'content': prompt},
               ],
             }
           : {
-              'model': provider.model,
+              'model': modelName,
               'temperature': 0.2,
               'messages': [
                 {'role': 'user', 'content': prompt},

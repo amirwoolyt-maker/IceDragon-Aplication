@@ -1468,6 +1468,31 @@ const defaultAppCollections = <AppCollection>[
     iconKey: 'bookmark',
     isPreset: true,
   ),
+  AppCollection(
+    id: 'holiday_season',
+    nameEn: 'Christmas & Halloween 🎄🎃',
+    nameFa: 'ویژه کریسمس و هالووین 🎄🎃',
+    descriptionEn:
+        'Seasonal wallpapers, festive photo/video effects, winter countdowns & cozy games',
+    descriptionFa:
+        'ویژه این فصل: والپیپرها و استیکرهای کریسمس و هالووین، افکت‌های عکس و بازی‌های مناسبتی',
+    iconKey: 'celebration',
+    isPreset: true,
+    items: [
+      CollectionAppEntry(
+        packageName: 'com.picsart.studio',
+        title: 'Picsart AI Photo Editor',
+      ),
+      CollectionAppEntry(
+        packageName: 'com.lemon.lvoverseas',
+        title: 'CapCut Video Editor',
+      ),
+      CollectionAppEntry(
+        packageName: 'net.zedge.android',
+        title: 'Zedge Wallpapers & Ringtones',
+      ),
+    ],
+  ),
 ];
 
 /// Available update record for an installed app (#7 & #15).

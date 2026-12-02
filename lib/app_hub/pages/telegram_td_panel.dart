@@ -1,14 +1,506 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../hub_strings.dart';
 import 'hub_widgets.dart';
 
+String _categoryLabel(HubStrings s, String cat) => switch (cat) {
+  'apk' => 'APK',
+  'video' => s.tr('Video', 'ویدیو'),
+  'audio' => s.tr('Music', 'موزیک'),
+  'archive' => s.tr('Archive', 'فشرده'),
+  'document' => s.tr('Docs', 'اسناد'),
+  'other' => s.tr('Other', 'سایر'),
+  _ => cat,
+};
+
+/// Shows the shared Multi-Proxy Manager bottom sheet (paste direct t.me/proxy,
+/// tg://proxy, socks5://, http:// links, test all pings & auto-pick fastest).
+Future<void> showMultiProxySheet(
+  BuildContext context, {
+  VoidCallback? onChanged,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => Padding(
+    padding: EdgeInsets.only(
+      left: 16,
+      right: 16,
+      bottom: MediaQuery.viewInsetsOf(context).bottom + 20,
+    ),
+    child: SingleChildScrollView(child: MultiProxyPanel(onChanged: onChanged)),
+  ),
+);
+
+/// Shared Multi-Proxy Manager with link parser & PingProxy latency tester.
+class MultiProxyPanel extends StatefulWidget {
+  const MultiProxyPanel({super.key, this.onChanged});
+
+  final VoidCallback? onChanged;
+
+  @override
+  State<MultiProxyPanel> createState() => _MultiProxyPanelState();
+}
+
+class _MultiProxyPanelState extends State<MultiProxyPanel> {
+  final _linksCtrl = TextEditingController();
+  final _serverCtrl = TextEditingController();
+  final _portCtrl = TextEditingController();
+  final _userCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  final _secretCtrl = TextEditingController();
+
+  String _proxyType = 'socks5';
+  bool _manualMode = false;
+  bool _busy = false;
+  String _statusBanner = '';
+  List<Map<Object?, Object?>> _proxies = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadProxies());
+  }
+
+  @override
+  void dispose() {
+    _linksCtrl.dispose();
+    _serverCtrl.dispose();
+    _portCtrl.dispose();
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    _secretCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadProxies() async {
+    final list = await AppHubPlatformChannel.tgListProxies();
+    if (!mounted) return;
+    setState(() => _proxies = list);
+  }
+
+  Future<void> _addLinks({bool autoTest = true}) async {
+    final raw = _linksCtrl.text.trim();
+    if (raw.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _statusBanner = '';
+    });
+    final list = await AppHubPlatformChannel.tgAddProxyLinks(raw);
+    if (!mounted) return;
+    _linksCtrl.clear();
+    setState(() => _proxies = list);
+    if (autoTest && list.isNotEmpty) {
+      await _testAndPickBest();
+    } else {
+      setState(() => _busy = false);
+      widget.onChanged?.call();
+    }
+  }
+
+  Future<void> _saveManual() async {
+    final s = HubStrings.of(context);
+    final server = _serverCtrl.text.trim();
+    final port = int.tryParse(_portCtrl.text.trim()) ?? 0;
+    if (server.isEmpty || port <= 0) {
+      setState(() {
+        _statusBanner = s.tr(
+          'Enter valid proxy server and port',
+          'سرور و پورت معتبر پروکسی را وارد کنید',
+        );
+      });
+      return;
+    }
+    setState(() => _busy = true);
+    final err = await AppHubPlatformChannel.tgSetProxy(
+      type: _proxyType,
+      server: server,
+      port: port,
+      username: _userCtrl.text.trim(),
+      password: _passCtrl.text.trim(),
+      secret: _secretCtrl.text.trim(),
+    );
+    await _loadProxies();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _statusBanner = err ?? s.tr('Proxy saved', 'پروکسی ذخیره و فعال شد');
+    });
+    widget.onChanged?.call();
+  }
+
+  Future<void> _testAndPickBest() async {
+    final s = HubStrings.of(context);
+    setState(() {
+      _busy = true;
+      _statusBanner = s.tr(
+        'Testing proxies latency…',
+        'در حال تست پینگ و انتخاب بهترین پروکسی…',
+      );
+    });
+    final res = await AppHubPlatformChannel.tgTestProxies();
+    if (!mounted) return;
+    final rawList = (res['proxies'] as List<Object?>?) ?? const [];
+    final mapped = rawList.whereType<Map<Object?, Object?>>().toList();
+    final bestPing = (res['bestPingMs'] as num?)?.toInt() ?? -1;
+    setState(() {
+      _busy = false;
+      if (mapped.isNotEmpty) _proxies = mapped;
+      _statusBanner = bestPing > 0
+          ? s.tr(
+              'Best proxy selected (${bestPing}ms)',
+              'بهترین پروکسی با پینگ $bestPing میلی‌ثانیه فعال شد',
+            )
+          : s.tr(
+              'No reachable proxy responded',
+              'هیچ‌یک از پروکسی‌ها پاسخ ندادند',
+            );
+    });
+    widget.onChanged?.call();
+  }
+
+  Future<void> _activate(String id) async {
+    setState(() => _busy = true);
+    await AppHubPlatformChannel.tgActivateProxy(id);
+    await _loadProxies();
+    if (mounted) setState(() => _busy = false);
+    widget.onChanged?.call();
+  }
+
+  Future<void> _remove(String id) async {
+    setState(() => _busy = true);
+    await AppHubPlatformChannel.tgRemoveProxy(id);
+    await _loadProxies();
+    if (mounted) setState(() => _busy = false);
+    widget.onChanged?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = HubStrings.of(context);
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.shield_outlined, color: DarkGlassPalette.cyan, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                s.tr(
+                  'Multi-Proxy Manager & Ping Test',
+                  'مدیریت چندپروکسی و تست بهترین پینگ',
+                ),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _manualMode = !_manualMode),
+              child: Text(
+                _manualMode
+                    ? s.tr('Paste links', 'ورود با لینک')
+                    : s.tr('Manual', 'دستی'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (!_manualMode) ...[
+          TextField(
+            controller: _linksCtrl,
+            minLines: 2,
+            maxLines: 4,
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: s.tr(
+                'Paste proxy links (one or more)',
+                'لینک‌های پروکسی را وارد کنید (تکی یا چندتایی)',
+              ),
+              hintText:
+                  'https://t.me/proxy?server=...\nsocks5://user:pass@host:port',
+              suffixIcon: IconButton(
+                tooltip: s.paste,
+                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                onPressed: () async {
+                  final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                  final txt = clip?.text?.trim() ?? '';
+                  if (txt.isEmpty) return;
+                  setState(() {
+                    _linksCtrl.text = _linksCtrl.text.trim().isEmpty
+                        ? txt
+                        : '${_linksCtrl.text.trim()}\n$txt';
+                  });
+                },
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _addLinks(),
+                icon: const Icon(Icons.add_link_rounded, size: 17),
+                label: Text(
+                  s.tr('Add & Auto-Test', 'افزودن و تست خودکار'),
+                ),
+              ),
+              if (_proxies.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _testAndPickBest,
+                  icon: const Icon(Icons.bolt_rounded, size: 17),
+                  label: Text(
+                    s.tr('Test & Pick Fastest', 'تست و انتخاب بهترین ⚡'),
+                  ),
+                ),
+            ],
+          ),
+        ] else ...[
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'socks5', label: Text('SOCKS5')),
+              ButtonSegment(value: 'http', label: Text('HTTP')),
+              ButtonSegment(value: 'mtproto', label: Text('MTProto')),
+            ],
+            selected: {_proxyType},
+            onSelectionChanged: (v) => setState(() => _proxyType = v.first),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _serverCtrl,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: s.tr('Host / IP', 'سرور'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  controller: _portCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: s.tr('Port', 'پورت'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (_proxyType == 'mtproto')
+            TextField(
+              controller: _secretCtrl,
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: s.tr('Hex Secret', 'سکرت MTProto'),
+              ),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _userCtrl,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: s.tr('User (opt)', 'نام کاربری'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _passCtrl,
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: s.tr('Pass (opt)', 'رمز'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: _busy ? null : _saveManual,
+            child: Text(s.save),
+          ),
+        ],
+        if (_statusBanner.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            _statusBanner,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: DarkGlassPalette.cyan,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+        if (_proxies.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.tr(
+                    'Saved Proxies (${_proxies.length})',
+                    'لیست پروکسی‌ها (${_proxies.length})',
+                  ),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (!_manualMode)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          setState(() => _busy = true);
+                          await AppHubPlatformChannel.tgSetProxy(
+                            type: 'none',
+                            server: '',
+                            port: 0,
+                          );
+                          await _loadProxies();
+                          if (mounted) setState(() => _busy = false);
+                          widget.onChanged?.call();
+                        },
+                  child: Text(s.tr('Disable all', 'غیرفعال')),
+                ),
+            ],
+          ),
+          for (final p in _proxies)
+            _ProxyRowTile(
+              entry: p,
+              s: s,
+              busy: _busy,
+              onActivate: () => _activate('${p['id'] ?? ''}'),
+              onRemove: () => _remove('${p['id'] ?? ''}'),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ProxyRowTile extends StatelessWidget {
+  const _ProxyRowTile({
+    required this.entry,
+    required this.s,
+    required this.busy,
+    required this.onActivate,
+    required this.onRemove,
+  });
+
+  final Map<Object?, Object?> entry;
+  final HubStrings s;
+  final bool busy;
+  final VoidCallback onActivate;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final server = '${entry['server'] ?? ''}';
+    final port = (entry['port'] as num?)?.toInt() ?? 0;
+    final type = '${entry['type'] ?? 'socks5'}'.toUpperCase();
+    final pingMs = (entry['pingMs'] as num?)?.toInt() ?? 0;
+    final enabled = entry['enabled'] == true;
+    final pingColor = pingMs > 0
+        ? (pingMs < 250 ? DarkGlassPalette.mint : DarkGlassPalette.amber)
+        : (pingMs < 0 ? DarkGlassPalette.coral : DarkGlassPalette.purple);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: enabled
+            ? DarkGlassPalette.mint.withValues(alpha: 0.12)
+            : Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: enabled
+              ? DarkGlassPalette.mint.withValues(alpha: 0.45)
+              : Colors.white12,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            enabled ? Icons.check_circle_rounded : Icons.public_rounded,
+            size: 18,
+            color: enabled ? DarkGlassPalette.mint : DarkGlassPalette.cyan,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    '$server:$port',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                Text(type, style: const TextStyle(fontSize: 10)),
+              ],
+            ),
+          ),
+          if (pingMs != 0)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: IcePillBadge(
+                text: pingMs > 0 ? '${pingMs}ms' : 'Timeout',
+                color: pingColor,
+              ),
+            ),
+          if (!enabled)
+            IconButton(
+              tooltip: s.tr('Activate', 'فعال‌سازی'),
+              onPressed: busy ? null : onActivate,
+              icon: const Icon(Icons.play_arrow_rounded, size: 19),
+            ),
+          IconButton(
+            tooltip: s.delete,
+            onPressed: busy ? null : onRemove,
+            icon: Icon(
+              Icons.delete_outline_rounded,
+              size: 18,
+              color: DarkGlassPalette.coral,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Direct Telegram MTProto (TDLib) downloader UI inspired by TDownloader,
-/// supporting @Omnixapp_bot and Saved Messages up to 4 GB without Bot API caps.
+/// supporting @Omnixapp_bot and Saved Messages up to 4 GB without Bot API caps,
+/// 2FA Password Hint, Multi-Proxy speed test, custom rename, batch actions &
+/// storage-level cleanup.
 class TelegramTdPanel extends StatefulWidget {
   const TelegramTdPanel({
     super.key,
@@ -17,7 +509,7 @@ class TelegramTdPanel extends StatefulWidget {
   });
 
   final bool dark;
-  final String Function(int) formatBytes;
+  final String Function(int bytes) formatBytes;
 
   @override
   State<TelegramTdPanel> createState() => _TelegramTdPanelState();
@@ -30,326 +522,34 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   final _codeController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  final _proxyServerController = TextEditingController();
-  final _proxyPortController = TextEditingController();
-  final _proxyUserController = TextEditingController();
-  final _proxyPassController = TextEditingController();
-  final _proxySecretController = TextEditingController();
-
   final Map<int, (int, DateTime)> _speedSamples = {};
   final Map<int, int> _speeds = {};
+  final Set<int> _selectedIds = {};
 
   Timer? _poller;
   String _authState = 'unconfigured';
   String _connState = 'connecting';
   String _error = '';
+  String _passwordHint = '';
+  bool _hasRecoveryEmail = false;
   String _meName = '';
   String _chatMode = 'bot'; // 'bot' | 'saved'
-  String _kindFilter = 'all'; // all | video | document | audio | photo
-  String _proxyType = 'socks5'; // socks5 | http | mtproto | none
+  String _kindFilter = 'all'; // all | apk | video | audio | archive | document
+  bool _multiSelect = false;
   bool _hasProxy = false;
+  int _proxyCount = 0;
   bool _showProxyForm = false;
   bool _busy = false;
+  bool _obscurePassword = true;
   List<Map<Object?, Object?>> _files = const [];
 
   @override
   void initState() {
     super.initState();
-    unawaited(_refreshState());
-    _poller = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
-  }
-
-  Future<void> _poll() async {
-    if (!mounted) return;
-    await _refreshState(refreshFiles: _authState == 'ready');
-  }
-
-  Future<void> _refreshState({bool refreshFiles = false}) async {
-    final state = await AppHubPlatformChannel.tgState();
-    if (!mounted || state.isEmpty) return;
-
-    final nextAuth = '${state['authState'] ?? 'unconfigured'}';
-    final nextConn = '${state['connectionState'] ?? 'connecting'}';
-    final nextErr = '${state['error'] ?? ''}';
-    final nextMe = '${state['meName'] ?? ''}';
-    final hasProxy = state['hasProxy'] == true;
-    final pServer = '${state['proxyServer'] ?? ''}';
-    final pPort = (state['proxyPort'] as num?)?.toInt() ?? 0;
-    final pType = '${state['proxyType'] ?? ''}';
-
-    final savedId = state['apiId'];
-    if (savedId is num && savedId > 0 && _apiIdController.text.isEmpty) {
-      _apiIdController.text = '${savedId.toInt()}';
-    }
-    if (pServer.isNotEmpty && _proxyServerController.text.isEmpty) {
-      _proxyServerController.text = pServer;
-    }
-    if (pPort > 0 && _proxyPortController.text.isEmpty) {
-      _proxyPortController.text = '$pPort';
-    }
-    if (pType.isNotEmpty && pType != 'none') {
-      _proxyType = pType;
-    }
-
-    var files = _files;
-    if (nextAuth == 'ready' && (refreshFiles || _authState != 'ready')) {
-      files = await AppHubPlatformChannel.tgListFiles(chatMode: _chatMode);
-      if (!mounted) return;
-      _updateSpeeds(files);
-    }
-
-    setState(() {
-      _authState = nextAuth;
-      _connState = nextConn;
-      if (nextErr.isNotEmpty || _authState == 'ready') {
-        _error = nextErr;
-      }
-      _meName = nextMe;
-      _hasProxy = hasProxy;
-      _files = files;
-    });
-  }
-
-  void _updateSpeeds(List<Map<Object?, Object?>> files) {
-    final now = DateTime.now();
-    final activeIds = <int>{};
-    for (final item in files) {
-      final fid = (item['fileId'] as num?)?.toInt() ?? 0;
-      final dl = (item['downloadedSize'] as num?)?.toInt() ?? 0;
-      final downloading = item['isDownloading'] == true;
-      if (fid <= 0) continue;
-      activeIds.add(fid);
-      final prev = _speedSamples[fid];
-      if (downloading && prev != null && dl >= prev.$1) {
-        final dt = now.difference(prev.$2).inMilliseconds / 1000.0;
-        if (dt > 0.25) {
-          _speeds[fid] = ((dl - prev.$1) / dt).round();
-        }
-      } else if (!downloading) {
-        _speeds.remove(fid);
-      }
-      _speedSamples[fid] = (dl, now);
-    }
-    _speedSamples.removeWhere((k, _) => !activeIds.contains(k));
-    _speeds.removeWhere((k, _) => !activeIds.contains(k));
-  }
-
-  String _previewNormalizedPhone(String raw) {
-    var s = raw.trim().replaceAll(RegExp(r'[\s\-()._]'), '');
-    if (s.isEmpty) return '';
-    const fa = '۰۱۲۳۴۵۶۷۸۹';
-    const ar = '٠١٢٣٤٥٦٧٨٩';
-    final buf = StringBuffer();
-    for (final rune in s.runes) {
-      final ch = String.fromCharCode(rune);
-      final faIdx = fa.indexOf(ch);
-      if (faIdx >= 0) {
-        buf.write(faIdx);
-      } else {
-        final arIdx = ar.indexOf(ch);
-        buf.write(arIdx >= 0 ? arIdx : ch);
-      }
-    }
-    s = buf.toString();
-    if (s.startsWith('00')) s = '+${s.substring(2)}';
-    if (RegExp(r'^9\d{9}$').hasMatch(s)) return '+98$s';
-    if (RegExp(r'^09\d{9}$').hasMatch(s)) return '+98${s.substring(1)}';
-    if (RegExp(r'^989\d{9}$').hasMatch(s)) return '+$s';
-    if (!s.startsWith('+') && RegExp(r'^\d{10,15}$').hasMatch(s)) return '+$s';
-    return s;
-  }
-
-  Future<void> _connect() async {
-    final s = HubStrings.of(context);
-    final apiId = int.tryParse(_apiIdController.text.trim()) ?? 0;
-    final apiHash = _apiHashController.text.trim();
-    if (apiId <= 0 || apiHash.isEmpty) {
-      setState(() {
-        _error = s.tr(
-          'Enter valid Telegram API ID and API Hash.',
-          'مقدار معتبر API ID و API Hash تلگرام را وارد کنید.',
-        );
-      });
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      await AppHubPlatformChannel.tgStart(apiId, apiHash);
-      if (!mounted) return;
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sendPhone() async {
-    final phone = _phoneController.text.trim();
-    if (phone.isEmpty) {
-      setState(() {
-        _error = HubStrings.of(context).tr(
-          'Enter your Telegram phone number first.',
-          'ابتدا شماره موبایل تلگرام خود را وارد کنید.',
-        );
-      });
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      final err = await AppHubPlatformChannel.tgSendPhone(phone);
-      if (!mounted) return;
-      if (err != null && err.isNotEmpty) {
-        setState(() => _error = err);
-        _toast(err);
-      }
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sendCode() async {
-    final code = _codeController.text.trim();
-    if (code.isEmpty) return;
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      final err = await AppHubPlatformChannel.tgSendCode(code);
-      if (!mounted) return;
-      if (err != null && err.isNotEmpty) {
-        setState(() => _error = err);
-        _toast(err);
-      }
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _resendCode() async {
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      final err = await AppHubPlatformChannel.tgResendCode();
-      if (!mounted) return;
-      if (err != null && err.isNotEmpty) {
-        setState(() => _error = err);
-        _toast(err);
-      } else {
-        _toast(
-          HubStrings.of(context).tr(
-            'Verification code resent.',
-            'کد تأیید دوباره ارسال شد.',
-          ),
-        );
-      }
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _resetAuth() async {
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      await AppHubPlatformChannel.tgResetAuth();
-      _codeController.clear();
-      _passwordController.clear();
-      if (!mounted) return;
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sendPassword() async {
-    final pass = _passwordController.text;
-    if (pass.isEmpty) return;
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      final err = await AppHubPlatformChannel.tgSendPassword(pass);
-      if (!mounted) return;
-      if (err != null && err.isNotEmpty) {
-        setState(() => _error = err);
-        _toast(err);
-      }
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _saveProxy({bool disable = false}) async {
-    final s = HubStrings.of(context);
-    final server = _proxyServerController.text.trim();
-    final port = int.tryParse(_proxyPortController.text.trim()) ?? 0;
-    if (!disable && (server.isEmpty || port <= 0)) {
-      _toast(
-        s.tr('Enter valid proxy server and port.', 'آدرس سرور و پورت معتبر وارد کنید.'),
-      );
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    try {
-      final err = await AppHubPlatformChannel.tgSetProxy(
-        type: disable ? 'none' : _proxyType,
-        server: server,
-        port: port,
-        username: _proxyUserController.text.trim(),
-        password: _proxyPassController.text,
-        secret: _proxySecretController.text.trim(),
-      );
-      if (!mounted) return;
-      if (err != null && err.isNotEmpty) {
-        setState(() => _error = err);
-        _toast(err);
-      } else {
-        setState(() => _showProxyForm = false);
-        _toast(
-          disable
-              ? s.tr('Telegram proxy disabled.', 'پروکسی تلگرام غیرفعال شد.')
-              : s.tr('Telegram proxy enabled.', 'پروکسی تلگرام فعال شد.'),
-        );
-      }
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _logout() async {
-    setState(() => _busy = true);
-    try {
-      await AppHubPlatformChannel.tgLogout();
-      if (!mounted) return;
-      setState(() => _files = const []);
-      await _refreshState();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _toast(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
+    unawaited(_initLoad());
+    _poller = Timer.periodic(
+      const Duration(milliseconds: 1400),
+      (_) => unawaited(_pollTick()),
     );
   }
 
@@ -361,45 +561,292 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     _phoneController.dispose();
     _codeController.dispose();
     _passwordController.dispose();
-    _proxyServerController.dispose();
-    _proxyPortController.dispose();
-    _proxyUserController.dispose();
-    _proxyPassController.dispose();
-    _proxySecretController.dispose();
     super.dispose();
   }
 
-  (String, Color) _connLabel(HubStrings s) => switch (_connState) {
-    'ready' => (s.tr('Connected', 'متصل'), DarkGlassPalette.mint),
-    'updating' => (s.tr('Syncing…', 'همگام‌سازی…'), DarkGlassPalette.cyan),
-    'connecting_proxy' => (
-      s.tr('Connecting via proxy…', 'اتصال با پروکسی…'),
-      DarkGlassPalette.amber,
-    ),
-    'waiting_network' => (s.tr('No network', 'بدون اینترنت'), DarkGlassPalette.coral),
-    _ => (s.tr('Connecting…', 'در حال اتصال…'), DarkGlassPalette.amber),
-  };
+  Future<void> _initLoad() async {
+    await _refreshState();
+    if (!mounted) return;
+    if (_authState == 'uninitialized' ||
+        _authState == 'closed' ||
+        _authState == 'wait_params') {
+      final state = await AppHubPlatformChannel.tgState();
+      if (!mounted) return;
+      if (state['hasCredentials'] == true) {
+        final apiId = (state['apiId'] as num?)?.toInt() ?? 0;
+        await AppHubPlatformChannel.tgStart(apiId, '');
+      }
+    }
+    if (!mounted) return;
+    await _refreshState(refreshFiles: _authState == 'ready');
+  }
+
+  Future<void> _refreshState({bool refreshFiles = false}) async {
+    final state = await AppHubPlatformChannel.tgState();
+    if (!mounted || state.isEmpty) return;
+
+    final nextAuth = '${state['authState'] ?? 'unconfigured'}';
+    final nextConn = '${state['connectionState'] ?? 'connecting'}';
+    final nextErr = '${state['error'] ?? ''}';
+    final nextHint = '${state['passwordHint'] ?? ''}';
+    final nextRecovery = state['hasRecoveryEmail'] == true;
+    final nextMe = '${state['meName'] ?? ''}';
+    final nextHasProxy = state['hasProxy'] == true;
+    final nextProxyCount = (state['proxyCount'] as num?)?.toInt() ?? 0;
+
+    if (nextAuth == 'uninitialized' && state['hasCredentials'] == true) {
+      final apiId = (state['apiId'] as num?)?.toInt() ?? 0;
+      unawaited(AppHubPlatformChannel.tgStart(apiId, ''));
+    }
+
+    var files = _files;
+    if (nextAuth == 'ready' && (refreshFiles || _files.isEmpty)) {
+      files = await AppHubPlatformChannel.tgListFiles(chatMode: _chatMode);
+      final afterState = await AppHubPlatformChannel.tgState();
+      if (mounted && afterState['error'] != null) {
+        _error = '${afterState['error']}';
+      }
+      if (!mounted) return;
+      _updateSpeeds(files);
+    }
+
+    setState(() {
+      _authState = nextAuth;
+      _connState = nextConn;
+      if (nextErr.isNotEmpty) _error = nextErr;
+      _passwordHint = nextHint;
+      _hasRecoveryEmail = nextRecovery;
+      _meName = nextMe;
+      _hasProxy = nextHasProxy;
+      _proxyCount = nextProxyCount;
+      _files = files;
+      if (nextAuth == 'unconfigured' && state['hasCredentials'] == true) {
+        _authState = 'connecting';
+      }
+    });
+  }
+
+  Future<void> _pollTick() async {
+    if (!mounted || _busy) return;
+    final hasActive = _files.any((f) => f['isDownloading'] == true);
+    if (_authState == 'ready' && !hasActive) {
+      return;
+    }
+    await _refreshState(refreshFiles: hasActive);
+  }
+
+  void _updateSpeeds(List<Map<Object?, Object?>> list) {
+    final now = DateTime.now();
+    for (final item in list) {
+      final id = (item['fileId'] as num?)?.toInt() ?? 0;
+      final done = (item['downloadedBytes'] as num?)?.toInt() ?? 0;
+      final old = _speedSamples[id];
+      if (old != null && done >= old.$1) {
+        final secs = now.difference(old.$2).inMilliseconds / 1000.0;
+        if (secs > 0.25) {
+          _speeds[id] = ((done - old.$1) / secs).round();
+        }
+      }
+      _speedSamples[id] = (done, now);
+    }
+  }
+
+  Future<void> _startSession() async {
+    final s = HubStrings.of(context);
+    final id = int.tryParse(_apiIdController.text.trim()) ?? 0;
+    final hash = _apiHashController.text.trim();
+    if (id <= 0 || hash.isEmpty) {
+      setState(() {
+        _error = s.tr(
+          'Enter valid Telegram API ID & API Hash',
+          'لطفاً API ID و API Hash معتبر وارد کنید',
+        );
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    await AppHubPlatformChannel.tgStart(id, hash);
+    await _refreshState();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _sendPhone() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final err = await AppHubPlatformChannel.tgSendPhone(_phoneController.text);
+    await _refreshState();
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = err ?? '';
+      });
+    }
+  }
+
+  Future<void> _sendCode() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final err = await AppHubPlatformChannel.tgSendCode(_codeController.text);
+    await _refreshState(refreshFiles: err == null);
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = err ?? '';
+      });
+    }
+  }
+
+  Future<void> _resendCode() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final err = await AppHubPlatformChannel.tgResendCode();
+    await _refreshState();
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = err ?? '';
+      });
+    }
+  }
+
+  Future<void> _sendPassword() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final err = await AppHubPlatformChannel.tgSendPassword(
+      _passwordController.text,
+    );
+    await _refreshState(refreshFiles: err == null);
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = err ?? '';
+      });
+    }
+  }
+
+  Future<void> _resetAuth() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    await AppHubPlatformChannel.tgResetAuth();
+    _phoneController.clear();
+    _codeController.clear();
+    _passwordController.clear();
+    _selectedIds.clear();
+    setState(() {
+      _files = const [];
+      _multiSelect = false;
+      _busy = false;
+    });
+    await _refreshState();
+  }
+
+  Future<void> _downloadWithRenameDialog(int fileId, String currentName) async {
+    final s = HubStrings.of(context);
+    final ctrl = TextEditingController(text: currentName);
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.tr('Download with Name', 'نام فایل برای دانلود')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: s.downloadNameLabel,
+            hintText: currentName,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: Text(s.tr('Download', 'دانلود')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (chosen == null || chosen.isEmpty) return;
+    await AppHubPlatformChannel.tgDownloadFile(fileId, chosen);
+    await _refreshState(refreshFiles: true);
+  }
+
+  Future<void> _deleteItemCompletely(int fileId, String localUri) async {
+    final s = HubStrings.of(context);
+    final ok = await AppHubPlatformChannel.tgDeleteFile(fileId, localUri);
+    await _refreshState(refreshFiles: true);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? s.tr(
+                  'File cleared from device storage',
+                  'فایل به‌طور کامل از حافظه پاک شد',
+                )
+              : s.tr('Cleared from Telegram cache', 'از حافظه موقت پاک شد'),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = HubStrings.of(context);
     final theme = Theme.of(context);
-    final isReady = _authState == 'ready';
-    final (connText, connColor) = _connLabel(s);
-    final phonePreview = _previewNormalizedPhone(_phoneController.text);
 
-    final filteredFiles = [
-      for (final f in _files)
-        if (_kindFilter == 'all' || '${f['kind'] ?? ''}' == _kindFilter) f,
-    ];
+    final statusColor = switch (_authState) {
+      'ready' => DarkGlassPalette.mint,
+      'error' => DarkGlassPalette.coral,
+      _ when _connState == 'connecting_proxy' => DarkGlassPalette.amber,
+      _ => DarkGlassPalette.cyan,
+    };
+
+    final statusLabel = switch (_authState) {
+      'ready' => s.tr('Connected', 'متصل'),
+      'wait_phone' => s.tr('Phone required', 'منتظر شماره'),
+      'wait_code' => s.tr('Code sent', 'منتظر کد تایید'),
+      'wait_password' => s.tr('2FA Password', 'رمز دو مرحله‌ای'),
+      'unconfigured' => s.tr('API Setup', 'تنظیم API'),
+      'error' => s.tr('Error', 'خطا'),
+      _ when _connState == 'connecting_proxy' => s.tr(
+        'Proxy connecting',
+        'اتصال با پروکسی',
+      ),
+      _ => s.tr('Connecting…', 'در حال اتصال…'),
+    };
+
+    final activeCount = _files.where((f) => f['isDownloading'] == true).length;
+    final totalSpeed = _files
+        .where((f) => f['isDownloading'] == true)
+        .fold<int>(
+          0,
+          (sum, f) =>
+              sum + (_speeds[(f['fileId'] as num?)?.toInt() ?? 0] ?? 0),
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         GlassCard(
           dark: widget.dark,
-          accentColor: DarkGlassPalette.cyan,
-          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -409,15 +856,15 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
                       gradient: const LinearGradient(
-                        colors: [Color(0xFF2AABEE), DarkGlassPalette.purple],
+                        colors: [Color(0xFF2AABEE), Color(0xFF7B61FF)],
                       ),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Icon(
-                      Icons.telegram_rounded,
+                      Icons.telegram,
                       color: Colors.white,
-                      size: 24,
+                      size: 26,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -427,564 +874,891 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                       children: [
                         Text(
                           s.tr('Telegram Downloader', 'دانلودر تلگرام'),
-                          style: theme.textTheme.titleMedium?.copyWith(
+                          style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        const SizedBox(height: 2),
+                        Row(
                           children: [
-                            IcePillBadge(
-                              text: connText,
-                              icon: Icons.circle,
-                              color: connColor,
-                            ),
-                            if (isReady && _meName.isNotEmpty)
-                              IcePillBadge(
-                                text: _meName,
-                                icon: Icons.verified_user_rounded,
-                                color: DarkGlassPalette.cyan,
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: statusColor,
+                                shape: BoxShape.circle,
                               ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                _meName.isNotEmpty && _authState == 'ready'
+                                    ? '$statusLabel · $_meName'
+                                    : statusLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: statusColor,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ],
                     ),
                   ),
                   IconButton(
-                    tooltip: s.tr('Telegram Proxy', 'تنظیمات پروکسی'),
+                    tooltip: s.tr('Proxy Manager', 'مدیریت پروکسی'),
                     onPressed: () =>
                         setState(() => _showProxyForm = !_showProxyForm),
-                    icon: Icon(
-                      Icons.vpn_lock_rounded,
-                      size: 21,
-                      color: _hasProxy ? DarkGlassPalette.mint : null,
+                    icon: Badge(
+                      isLabelVisible: _hasProxy || _proxyCount > 0,
+                      label: Text(_proxyCount > 0 ? '$_proxyCount' : '✓'),
+                      child: Icon(
+                        Icons.vpn_lock_rounded,
+                        color: _hasProxy ? DarkGlassPalette.mint : null,
+                      ),
                     ),
                   ),
-                  if (isReady) ...[
+                  if (_authState == 'ready')
                     IconButton(
-                      tooltip: s.tr('Refresh files', 'بروزرسانی فایل‌ها'),
-                      onPressed: () => _refreshState(refreshFiles: true),
-                      icon: const Icon(Icons.refresh_rounded, size: 21),
+                      tooltip: s.tr('Logout', 'خروج از حساب'),
+                      onPressed: _busy ? null : _resetAuth,
+                      icon: const Icon(Icons.logout_rounded),
                     ),
-                    IconButton(
-                      tooltip: s.tr('Sign out', 'خروج'),
-                      onPressed: _busy ? null : _logout,
-                      icon: const Icon(Icons.logout_rounded, size: 19),
-                    ),
-                  ],
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                isReady
-                    ? s.tr(
-                        'Forward files up to 4 GB to @Omnixapp_bot or Saved Messages, then download directly in high speed.',
-                        'هر فایل یا ویدیویی تا ۴ گیگابایت را به ربات @Omnixapp_bot یا Saved Messages فوروارد کنید تا مستقیم دانلود شود.',
-                      )
-                    : s.tr(
-                        'Sign in once with your Telegram number to browse and download files up to 4 GB without Bot API limits.',
-                        'یک‌بار با شماره تلگرام وارد شوید تا فایل‌های @Omnixapp_bot و Saved Messages تا ۴ گیگابایت بدون محدودیت دانلود شوند.',
-                      ),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.4,
-                ),
-              ),
-
-              if (_error.isNotEmpty) ...[
-                const SizedBox(height: 10),
+              const SizedBox(height: 10),
+              if (activeCount > 0) ...[
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
-                    color: DarkGlassPalette.coral.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: DarkGlassPalette.coral.withValues(alpha: 0.45),
-                    ),
+                    color: DarkGlassPalette.cyan.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.error_outline_rounded,
-                        size: 18,
-                        color: DarkGlassPalette.coral,
+                      Icon(
+                        Icons.downloading_rounded,
+                        size: 16,
+                        color: DarkGlassPalette.cyan,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          _error,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: DarkGlassPalette.coral,
-                            fontWeight: FontWeight.w600,
+                          s.tr(
+                            '$activeCount active background download(s)',
+                            '$activeCount فایل در حال دانلود پس‌زمینه',
+                          ),
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ],
-
-              if (_showProxyForm) ...[
-                const SizedBox(height: 12),
-                _buildProxyEditor(s, theme),
-              ],
-
-              const SizedBox(height: 12),
-
-              if (_authState == 'unconfigured' ||
-                  _authState == 'closed' ||
-                  _authState == 'error') ...[
-                TextField(
-                  controller: _apiIdController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'API ID',
-                    hintText: '32956672',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _apiHashController,
-                  decoration: const InputDecoration(labelText: 'API Hash'),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _connect,
-                  icon: _busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.bolt_rounded),
-                  label: Text(s.tr('Connect Telegram', 'اتصال به تلگرام')),
-                ),
-              ] else if (_authState == 'wait_phone') ...[
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _sendPhone(),
-                  decoration: InputDecoration(
-                    labelText: s.tr('Phone (+98...)', 'شماره موبایل (مثلاً 0913... یا +98913...)'),
-                    hintText: '+989131148295',
-                    prefixIcon: const Icon(Icons.phone_android_rounded),
-                  ),
-                ),
-                if (phonePreview.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Text(
-                    s.tr(
-                      'Formatted: $phonePreview',
-                      'شماره نهایی: $phonePreview',
-                    ),
-                    textDirection: TextDirection.ltr,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: DarkGlassPalette.cyan,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _sendPhone,
-                  icon: _busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_rounded, size: 18),
-                  label: Text(
-                    _busy
-                        ? s.tr('Sending code…', 'در حال ارسال کد…')
-                        : s.tr('Send Login Code', 'ارسال کد ورود'),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  s.tr(
-                    'In restricted regions, enable VPN or tap the lock icon above to set a SOCKS5/MTProto proxy.',
-                    'در صورت فیلتر بودن تلگرام، VPN روشن کنید یا روی آیکون قفل بالا بزنید و پروکسی وارد کنید.',
-                  ),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ] else if (_authState == 'wait_code') ...[
-                TextField(
-                  controller: _codeController,
-                  keyboardType: TextInputType.number,
-                  onSubmitted: (_) => _sendCode(),
-                  decoration: InputDecoration(
-                    labelText: s.tr('Telegram Verification Code', 'کد تأیید ۵ رقمی تلگرام'),
-                    prefixIcon: const Icon(Icons.password_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _sendCode,
-                  icon: _busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_circle_rounded, size: 18),
-                  label: Text(s.tr('Verify Code', 'تأیید کد')),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    TextButton.icon(
-                      onPressed: _busy ? null : _resendCode,
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: Text(s.tr('Resend code', 'ارسال مجدد کد')),
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: _busy ? null : _resetAuth,
-                      icon: const Icon(Icons.edit_rounded, size: 16),
-                      label: Text(s.tr('Change number', 'تغییر شماره')),
-                    ),
-                  ],
-                ),
-              ] else if (_authState == 'wait_password') ...[
-                TextField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  onSubmitted: (_) => _sendPassword(),
-                  decoration: InputDecoration(
-                    labelText: s.tr('2FA Password', 'رمز دو مرحله‌ای'),
-                    prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _busy ? null : _sendPassword,
-                  icon: _busy
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.lock_open_rounded, size: 18),
-                  label: Text(s.tr('Unlock Account', 'تأیید رمز')),
-                ),
-              ] else if (_authState == 'connecting' ||
-                  _authState == 'logging_out') ...[
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: CircularProgressIndicator(),
-                  ),
-                ),
-              ] else if (isReady) ...[
-                // TDownloader source & filter bar
-                SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                      value: 'bot',
-                      icon: const Icon(Icons.smart_toy_outlined, size: 16),
-                      label: Text(s.tr('@Omnixapp_bot', 'ربات @Omnixapp_bot')),
-                    ),
-                    ButtonSegment(
-                      value: 'saved',
-                      icon: const Icon(Icons.bookmark_outline_rounded, size: 16),
-                      label: Text(s.tr('Saved Messages', 'پیام‌های ذخیره')),
-                    ),
-                  ],
-                  selected: {_chatMode},
-                  onSelectionChanged: (sel) {
-                    setState(() => _chatMode = sel.first);
-                    unawaited(_refreshState(refreshFiles: true));
-                  },
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      for (final (key, label) in [
-                        ('all', s.all),
-                        ('video', s.categoryVideos),
-                        ('document', s.categoryDocuments),
-                        ('audio', s.categoryAudio),
-                        ('photo', s.categoryPhotos),
-                      ])
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 6),
-                          child: ChoiceChip(
-                            label: Text(label),
-                            selected: _kindFilter == key,
-                            onSelected: (_) =>
-                                setState(() => _kindFilter = key),
-                          ),
+                      if (totalSpeed > 0)
+                        IcePillBadge(
+                          text: '${widget.formatBytes(totalSpeed)}/s',
+                          color: DarkGlassPalette.mint,
                         ),
                     ],
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
-        if (isReady) ...[
-          const SizedBox(height: 10),
-          if (filteredFiles.isEmpty)
-            GlassCard(
-              dark: widget.dark,
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  const Icon(
-                    Icons.folder_copy_outlined,
-                    size: 38,
-                    color: DarkGlassPalette.cyan,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _chatMode == 'bot'
-                        ? s.tr(
-                            'No files found in @Omnixapp_bot yet.',
-                            'هنوز فایلی در چت @Omnixapp_bot پیدا نشد.',
-                          )
-                        : s.tr(
-                            'No media files found in Saved Messages.',
-                            'فایلی در Saved Messages یافت نشد.',
-                          ),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            for (final item in filteredFiles) ...[
-              _buildFileCard(context, item, s),
-              const SizedBox(height: 8),
-            ],
-        ],
-      ],
-    );
-  }
-
-  Widget _buildProxyEditor(HubStrings s, ThemeData theme) => Container(
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(
-        color: DarkGlassPalette.cyan.withValues(alpha: 0.28),
-      ),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          s.tr('Internal Telegram Proxy', 'پروکسی داخلی تلگرام (برای دور زدن فیلتر)'),
-          style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 8),
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'socks5', label: Text('SOCKS5')),
-            ButtonSegment(value: 'http', label: Text('HTTP')),
-            ButtonSegment(value: 'mtproto', label: Text('MTProto')),
-          ],
-          selected: {_proxyType == 'none' ? 'socks5' : _proxyType},
-          onSelectionChanged: (v) => setState(() => _proxyType = v.first),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              flex: 2,
-              child: TextField(
-                controller: _proxyServerController,
-                decoration: InputDecoration(
-                  isDense: true,
-                  labelText: s.tr('Host / IP', 'سرور (مثلاً 127.0.0.1)'),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _proxyPortController,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  isDense: true,
-                  labelText: s.tr('Port', 'پورت'),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (_proxyType == 'mtproto')
-          TextField(
-            controller: _proxySecretController,
-            decoration: InputDecoration(
-              isDense: true,
-              labelText: s.tr('Hex Secret', 'سکرت MTProto'),
-            ),
-          )
-        else
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _proxyUserController,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    labelText: s.tr('User (opt)', 'نام کاربری'),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _proxyPassController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    labelText: s.tr('Pass (opt)', 'رمز'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.tonal(
-                onPressed: _busy ? null : () => _saveProxy(),
-                child: Text(s.tr('Apply Proxy', 'اعمال پروکسی')),
-              ),
-            ),
-            if (_hasProxy) ...[
-              const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: _busy ? null : () => _saveProxy(disable: true),
-                child: Text(s.tr('Disable', 'حذف')),
-              ),
-            ],
-          ],
-        ),
-      ],
-    ),
-  );
-
-  Widget _buildFileCard(
-    BuildContext context,
-    Map<Object?, Object?> item,
-    HubStrings s,
-  ) {
-    final theme = Theme.of(context);
-    final fileId = (item['fileId'] as num?)?.toInt() ?? 0;
-    final name = '${item['fileName'] ?? 'file'}';
-    final kind = '${item['kind'] ?? 'document'}';
-    final size = (item['size'] as num?)?.toInt() ?? 0;
-    final downloaded = (item['downloadedSize'] as num?)?.toInt() ?? 0;
-    final isDownloading = item['isDownloading'] == true;
-    final isCompleted = item['isCompleted'] == true;
-    final localUri = '${item['localUri'] ?? ''}';
-    final speed = _speeds[fileId] ?? 0;
-    final progress = size > 0 ? (downloaded / size).clamp(0.0, 1.0) : null;
-
-    final (kindIcon, kindColor) = switch (kind) {
-      'video' || 'animation' => (Icons.play_circle_fill_rounded, const Color(0xFFF43F5E)),
-      'audio' => (Icons.music_note_rounded, const Color(0xFFF59E0B)),
-      'photo' => (Icons.image_rounded, const Color(0xFF38BDF8)),
-      _ => (Icons.insert_drive_file_rounded, DarkGlassPalette.purple),
-    };
-
-    return GlassCard(
-      dark: widget.dark,
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: kindColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: kindColor.withValues(alpha: 0.32)),
-                ),
-                child: Icon(kindIcon, color: kindColor),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 8),
+              ] else
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  runSpacing: 4,
                   children: [
                     Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
+                      s.tr(
+                        'Log in once to download files up to 4 GB from',
+                        'یک‌بار وارد شوید تا فایل‌های تا ۴ گیگابایت از',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: IcePillBadge(
+                        text: '@Omnixapp_bot',
+                        color: DarkGlassPalette.cyan,
+                      ),
+                    ),
                     Text(
-                      [
-                        '${widget.formatBytes(downloaded)} / ${widget.formatBytes(size)}',
-                        if (speed > 0 && isDownloading)
-                          '${widget.formatBytes(speed)}/s',
-                        if (progress != null && isDownloading)
-                          '${(progress * 100).round()}%',
-                      ].join(' · '),
+                      s.tr(
+                        '& Saved Messages without limits.',
+                        'و Saved Messages بدون محدودیت دانلود شوند.',
+                      ),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
-              ),
-              if (isCompleted && localUri.isNotEmpty)
-                FilledButton.tonalIcon(
-                  onPressed: () =>
-                      AppHubPlatformChannel.tgOpenFile(localUri, name),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                  label: Text(s.open),
-                )
-              else if (isDownloading)
-                IconButton.filledTonal(
-                  tooltip: s.downloadCancel,
-                  onPressed: () =>
-                      AppHubPlatformChannel.tgCancelDownload(fileId),
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                )
-              else
-                IconButton.filled(
-                  tooltip: s.downloadStart,
-                  onPressed: () async {
-                    await AppHubPlatformChannel.tgDownloadFile(fileId, name);
-                    await _refreshState(refreshFiles: true);
-                  },
-                  icon: const Icon(Icons.download_rounded, size: 21),
+              if (_error.isNotEmpty && _error != 'BOT_CHAT_NOT_STARTED') ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: DarkGlassPalette.coral.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: DarkGlassPalette.coral.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Text(
+                    _error,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: DarkGlassPalette.coral,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
+              ],
+              if (_showProxyForm) ...[
+                const Divider(height: 22),
+                MultiProxyPanel(
+                  onChanged: () => unawaited(_refreshState()),
+                ),
+              ],
+              const SizedBox(height: 12),
+              _buildAuthBody(s, theme),
             ],
           ),
-          if (isDownloading) ...[
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(value: progress, minHeight: 6),
+        ),
+        if (_authState == 'ready') ...[
+          const SizedBox(height: 12),
+          _buildFilesSection(s, theme),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAuthBody(HubStrings s, ThemeData theme) {
+    switch (_authState) {
+      case 'unconfigured':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _apiIdController,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'API ID',
+                prefixIcon: const Icon(Icons.key_rounded),
+                filled: true,
+                fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _apiHashController,
+              decoration: InputDecoration(
+                labelText: 'API Hash',
+                prefixIcon: const Icon(Icons.fingerprint_rounded),
+                filled: true,
+                fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _busy ? null : _startSession,
+              icon: const Icon(Icons.bolt_rounded),
+              label: Text(s.tr('Connect Telegram', 'اتصال به تلگرام')),
             ),
           ],
+        );
+
+      case 'wait_phone':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: TextField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: s.tr('Phone Number', 'شماره موبایل تلگرام'),
+                  hintText: '+989123456789',
+                  prefixIcon: const Icon(Icons.phone_android_rounded),
+                  filled: true,
+                  fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _busy ? null : _sendPhone,
+              icon: _busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send_rounded),
+              label: Text(s.tr('Send Verification Code', 'ارسال کد ورود')),
+            ),
+          ],
+        );
+
+      case 'wait_code':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: TextField(
+                controller: _codeController,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  letterSpacing: 6,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+                decoration: InputDecoration(
+                  labelText: s.tr('5-digit Telegram Code', 'کد تأیید ۵ رقمی'),
+                  hintText: '12345',
+                  filled: true,
+                  fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _sendCode,
+                    icon: _busy
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.verified_user_rounded),
+                    label: Text(s.tr('Verify Code', 'تأیید کد')),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _busy ? null : _resendCode,
+                  child: Text(s.tr('Resend', 'ارسال مجدد')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: _busy ? null : _resetAuth,
+              icon: const Icon(Icons.edit_rounded, size: 16),
+              label: Text(s.tr('Change Phone Number', 'تغییر شماره موبایل')),
+            ),
+          ],
+        );
+
+      case 'wait_password':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_passwordHint.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: DarkGlassPalette.amber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: DarkGlassPalette.amber.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.lightbulb_outline_rounded,
+                      size: 18,
+                      color: DarkGlassPalette.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        s.tr(
+                          'Password Hint: $_passwordHint',
+                          'راهنمای رمز (Hint): $_passwordHint',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: DarkGlassPalette.amber,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ] else if (_hasRecoveryEmail) ...[
+              Text(
+                s.tr(
+                  '2FA Cloud Password enabled (recovery email linked).',
+                  'رمز دو مرحله‌ای حساب فعال است (ایمیل بازیابی ثبت شده).',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            TextField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              decoration: InputDecoration(
+                labelText: s.tr('2FA Cloud Password', 'رمز دو مرحله‌ای'),
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                ),
+                filled: true,
+                fillColor: theme.colorScheme.surface.withValues(alpha: 0.35),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: _busy ? null : _sendPassword,
+              icon: const Icon(Icons.lock_open_rounded),
+              label: Text(s.tr('Unlock Account', 'تأیید رمز')),
+            ),
+          ],
+        );
+
+      case 'ready':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(
+                        value: 'bot',
+                        icon: const Icon(Icons.smart_toy_outlined, size: 16),
+                        label: const Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: Text('@Omnixapp_bot'),
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: 'saved',
+                        icon: const Icon(
+                          Icons.bookmark_outline_rounded,
+                          size: 16,
+                        ),
+                        label: Text(s.tr('Saved Messages', 'پیام‌های ذخیره')),
+                      ),
+                    ],
+                    selected: {_chatMode},
+                    onSelectionChanged: (v) async {
+                      setState(() {
+                        _chatMode = v.first;
+                        _error = '';
+                        _selectedIds.clear();
+                        _files = const [];
+                      });
+                      await _refreshState(refreshFiles: true);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: s.refresh,
+                  onPressed: () => _refreshState(refreshFiles: true),
+                  icon: const Icon(Icons.refresh_rounded),
+                ),
+              ],
+            ),
+            if (_error == 'BOT_CHAT_NOT_STARTED' && _chatMode == 'bot') ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: DarkGlassPalette.cyan.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: DarkGlassPalette.cyan.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      s.tr(
+                        'Start @Omnixapp_bot in Telegram once and send/forward a file there, or browse your Saved Messages:',
+                        'برای مشاهده فایل‌ها، یک‌بار ربات @Omnixapp_bot را در تلگرام استارت بزنید و فایل بفرستید، یا مستقیم از Saved Messages دانلود کنید:',
+                      ),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () => AppHubPlatformChannel.openExternalUrl(
+                            'https://t.me/Omnixapp_bot',
+                          ),
+                          icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                          label: Text(
+                            s.tr(
+                              'Open @Omnixapp_bot',
+                              'شروع ربات @Omnixapp_bot',
+                            ),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            setState(() {
+                              _chatMode = 'saved';
+                              _error = '';
+                              _files = const [];
+                            });
+                            await _refreshState(refreshFiles: true);
+                          },
+                          icon: const Icon(
+                            Icons.bookmark_outline_rounded,
+                            size: 16,
+                          ),
+                          label: Text(s.tr('Saved Messages', 'پیام‌های ذخیره')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        );
+
+      default:
+        return Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: CircularProgressIndicator(),
+            ),
+            Text(
+              s.tr(
+                'Connecting to Telegram MTProto… If it takes long, tap VPN icon to add/test a proxy.',
+                'در حال اتصال به تلگرام… اگر طول کشید، آیکون پروکسی بالا را بزنید و بهترین پروکسی را تست کنید.',
+              ),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: () => setState(() => _showProxyForm = true),
+                  icon: const Icon(Icons.bolt_rounded, size: 16),
+                  label: Text(
+                    s.tr('Open Proxy Manager', 'باز کردن مدیریت پروکسی'),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _resetAuth,
+                  child: Text(s.tr('Reset session', 'شروع مجدد')),
+                ),
+              ],
+            ),
+          ],
+        );
+    }
+  }
+
+  Widget _buildFilesSection(HubStrings s, ThemeData theme) {
+    final visible = _files.where((item) {
+      if (_kindFilter == 'all') return true;
+      final cat = '${item['category'] ?? ''}';
+      final kind = '${item['kind'] ?? ''}';
+      return cat == _kindFilter || kind == _kindFilter;
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 36,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final (key, label) in [
+                      ('all', s.all),
+                      ('apk', 'APK'),
+                      ('video', s.tr('Video', 'ویدیو')),
+                      ('audio', s.tr('Music', 'موزیک')),
+                      ('archive', s.tr('Archive', 'فشرده')),
+                      ('document', s.tr('Docs', 'اسناد')),
+                    ])
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _kindFilter == key,
+                          onSelected: (_) => setState(() => _kindFilter = key),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (_files.isNotEmpty)
+              IconButton(
+                tooltip: s.multiSelect,
+                onPressed: () => setState(() {
+                  _multiSelect = !_multiSelect;
+                  _selectedIds.clear();
+                }),
+                icon: Icon(
+                  _multiSelect
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  color: _multiSelect ? DarkGlassPalette.cyan : null,
+                ),
+              ),
+          ],
+        ),
+        if (_multiSelect && visible.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: DarkGlassPalette.purple.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      if (_selectedIds.length == visible.length) {
+                        _selectedIds.clear();
+                      } else {
+                        for (final f in visible) {
+                          final id = (f['fileId'] as num?)?.toInt() ?? 0;
+                          if (id > 0) _selectedIds.add(id);
+                        }
+                      }
+                    });
+                  },
+                  child: Text(
+                    _selectedIds.length == visible.length
+                        ? s.clearSelection
+                        : s.selectAll,
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _selectedIds.isEmpty
+                      ? null
+                      : () async {
+                          for (final f in visible) {
+                            final id = (f['fileId'] as num?)?.toInt() ?? 0;
+                            if (_selectedIds.contains(id)) {
+                              await AppHubPlatformChannel.tgDownloadFile(
+                                id,
+                                '${f['name'] ?? ''}',
+                              );
+                            }
+                          }
+                          await _refreshState(refreshFiles: true);
+                        },
+                  icon: const Icon(Icons.download_rounded, size: 16),
+                  label: Text(s.tr('Download', 'دانلود گروهی')),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _selectedIds.isEmpty
+                      ? null
+                      : () async {
+                          for (final id in _selectedIds) {
+                            await AppHubPlatformChannel.tgCancelDownload(id);
+                          }
+                          await _refreshState(refreshFiles: true);
+                        },
+                  icon: const Icon(Icons.pause_rounded, size: 16),
+                  label: Text(s.tr('Stop', 'توقف')),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: _selectedIds.isEmpty
+                      ? null
+                      : () async {
+                          for (final f in visible) {
+                            final id = (f['fileId'] as num?)?.toInt() ?? 0;
+                            if (_selectedIds.contains(id)) {
+                              await AppHubPlatformChannel.tgDeleteFile(
+                                id,
+                                '${f['localUri'] ?? ''}',
+                              );
+                            }
+                          }
+                          setState(() => _selectedIds.clear());
+                          await _refreshState(refreshFiles: true);
+                        },
+                  icon: Icon(
+                    Icons.delete_forever_rounded,
+                    size: 16,
+                    color: DarkGlassPalette.coral,
+                  ),
+                  label: Text(s.tr('Delete Files', 'پاک از حافظه')),
+                ),
+              ],
+            ),
+          ),
         ],
+        const SizedBox(height: 10),
+        if (visible.isEmpty)
+          GlassCard(
+            dark: widget.dark,
+            child: Column(
+              children: [
+                Icon(
+                  Icons.cloud_download_outlined,
+                  size: 42,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _chatMode == 'bot'
+                      ? s.tr(
+                          'No files found in @Omnixapp_bot yet.',
+                          'هنوز فایلی در چت @Omnixapp_bot پیدا نشد.',
+                        )
+                      : s.tr(
+                          'No media files found in Saved Messages.',
+                          'فایلی در Saved Messages یافت نشد.',
+                        ),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          for (final item in visible) _buildFileCard(item, s, theme),
+      ],
+    );
+  }
+
+  Widget _buildFileCard(
+    Map<Object?, Object?> item,
+    HubStrings s,
+    ThemeData theme,
+  ) {
+    final fileId = (item['fileId'] as num?)?.toInt() ?? 0;
+    final name = '${item['name'] ?? 'file'}';
+    final kind = '${item['kind'] ?? 'document'}';
+    final category = '${item['category'] ?? kind}';
+    final size = (item['sizeBytes'] as num?)?.toInt() ?? 0;
+    final done = (item['downloadedBytes'] as num?)?.toInt() ?? 0;
+    final downloading = item['isDownloading'] == true;
+    final completed = item['isCompleted'] == true;
+    final localUri = '${item['localUri'] ?? ''}';
+    final localPath = '${item['localPath'] ?? ''}';
+    final speed = _speeds[fileId] ?? 0;
+    final progress = size > 0 ? (done / size).clamp(0.0, 1.0) : null;
+    final selected = _selectedIds.contains(fileId);
+
+    final icon = switch (category) {
+      'apk' => Icons.android_rounded,
+      'video' => Icons.videocam_rounded,
+      'audio' => Icons.music_note_rounded,
+      'archive' => Icons.folder_zip_rounded,
+      _ => Icons.insert_drive_file_rounded,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GlassCard(
+        dark: widget.dark,
+        child: InkWell(
+          onTap: _multiSelect
+              ? () => setState(() {
+                  if (selected) {
+                    _selectedIds.remove(fileId);
+                  } else {
+                    _selectedIds.add(fileId);
+                  }
+                })
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  if (_multiSelect)
+                    Checkbox(
+                      value: selected,
+                      onChanged: (_) => setState(() {
+                        if (selected) {
+                          _selectedIds.remove(fileId);
+                        } else {
+                          _selectedIds.add(fileId);
+                        }
+                      }),
+                    ),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: DarkGlassPalette.cyan.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(icon, color: DarkGlassPalette.cyan),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            IcePillBadge(
+                              text: _categoryLabel(s, category),
+                              color: DarkGlassPalette.purple,
+                            ),
+                            Text(
+                              '${widget.formatBytes(done)} / ${widget.formatBytes(size)}'
+                              '${downloading && speed > 0 ? ' · ${widget.formatBytes(speed)}/s' : ''}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (completed) ...[
+                    IconButton(
+                      tooltip: s.downloadOpen,
+                      onPressed: () => AppHubPlatformChannel.tgOpenFile(
+                        localUri.isNotEmpty ? localUri : localPath,
+                        name,
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded),
+                      color: DarkGlassPalette.mint,
+                    ),
+                    IconButton(
+                      tooltip: s.tr('Delete from Storage', 'حذف از حافظه'),
+                      onPressed: () => _deleteItemCompletely(
+                        fileId,
+                        localUri.isNotEmpty ? localUri : localPath,
+                      ),
+                      icon: Icon(
+                        Icons.delete_forever_rounded,
+                        color: DarkGlassPalette.coral,
+                      ),
+                    ),
+                  ] else if (downloading) ...[
+                    IconButton(
+                      tooltip: s.tr('Pause', 'توقف'),
+                      onPressed: () async {
+                        await AppHubPlatformChannel.tgCancelDownload(fileId);
+                        await _refreshState(refreshFiles: true);
+                      },
+                      icon: const Icon(Icons.pause_circle_rounded),
+                      color: DarkGlassPalette.amber,
+                    ),
+                    IconButton(
+                      tooltip: s.tr(
+                        'Cancel & Delete from Storage',
+                        'لغو و پاکسازی از حافظه',
+                      ),
+                      onPressed: () => _deleteItemCompletely(fileId, localUri),
+                      icon: Icon(
+                        Icons.delete_sweep_rounded,
+                        color: DarkGlassPalette.coral,
+                      ),
+                    ),
+                  ] else ...[
+                    IconButton(
+                      tooltip: s.tr('Rename & Download', 'تغییر نام و دانلود'),
+                      onPressed: () => _downloadWithRenameDialog(fileId, name),
+                      icon: const Icon(Icons.drive_file_rename_outline_rounded),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: s.tr('Download', 'دانلود'),
+                      onPressed: () async {
+                        await AppHubPlatformChannel.tgDownloadFile(
+                          fileId,
+                          name,
+                        );
+                        await _refreshState(refreshFiles: true);
+                      },
+                      icon: const Icon(Icons.download_rounded),
+                    ),
+                  ],
+                ],
+              ),
+              if (downloading || (done > 0 && !completed)) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 6,
+                    color: DarkGlassPalette.cyan,
+                    backgroundColor: Colors.white12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

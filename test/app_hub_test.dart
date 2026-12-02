@@ -284,6 +284,19 @@ class _FakeHubPlatform implements HubPlatform {
     openedFiles.add(path.isNotEmpty ? path : uri);
     return true;
   }
+
+  String lastDownloadStorageType = 'recommended';
+  String lastCustomDownloadPath = '';
+
+  @override
+  Future<bool> setDownloadStorage(
+    String locationType, {
+    String customPath = '',
+  }) async {
+    lastDownloadStorageType = locationType;
+    lastCustomDownloadPath = customPath;
+    return true;
+  }
 }
 
 class _StubStoreAggregator extends StoreAggregator {

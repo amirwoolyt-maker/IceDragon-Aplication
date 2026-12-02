@@ -9,6 +9,11 @@ import '../download_task.dart';
 import '../hub_strings.dart';
 import 'telegram_td_panel.dart';
 
+/// ABDM / IDM / TDownloader inspired Download Manager with two separated views:
+/// 0) Direct Multi-Connection HTTP(S) Download Manager (1x..16x threads, categories,
+///    rename, Start All / Pause All, multi-select batch, partial/full storage cleanup,
+///    proxy routing, webpage asset grabber & persistent foreground service),
+/// 1) Telegram Downloader (direct TDLib up to 4 GB).
 class DownloadManagerPage extends StatefulWidget {
   const DownloadManagerPage({
     super.key,
@@ -32,21 +37,41 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   final _nameController = TextEditingController();
   final Map<int, (int, DateTime)> _samples = {};
   final Map<int, int> _speeds = {};
+  final Set<int> _selectedIds = {};
+
   List<HubDownloadTask> _tasks = const [];
   Timer? _poller;
   bool _loading = false;
   bool _adding = false;
-  int _section = 0; // 0 = Download Manager (ABDM/IDM), 1 = Telegram Downloader
-  int _connections = 4; // 1, 4, 8
+  bool _multiSelect = false;
+  bool _useActiveProxy = false;
+  String _activeProxySpec = '';
+  int _section = 0; // 0 = Download Manager, 1 = Telegram Downloader
+  int _connections = 8; // 1, 4, 8, 16
   String _queueFilter = 'all'; // all | active | paused | completed | failed
+  String _categoryFilter = 'all';
+  String _selectedNewCategory = ''; // '' = Auto
   String? _lastSharedText;
+
+  static const _presetCategories = [
+    'apk',
+    'video',
+    'audio',
+    'archive',
+    'document',
+    'other',
+  ];
 
   @override
   void initState() {
     super.initState();
     _acceptSharedText(widget.sharedText);
-    unawaited(_refresh());
-    _poller = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
+    unawaited(_refresh(silent: true));
+    _poller = Timer.periodic(const Duration(milliseconds: 1400), (_) {
+      if (_tasks.any((t) => t.isActive)) {
+        unawaited(_refresh(silent: true));
+      }
+    });
   }
 
   @override
@@ -57,172 +82,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     }
   }
 
-  void _acceptSharedText(String? text) {
-    final value = text?.trim() ?? '';
-    if (value.isEmpty || value == _lastSharedText) return;
-    _lastSharedText = value;
-    final match = RegExp(
-      r'https?://[^\s<>"\]\[)]+',
-      caseSensitive: false,
-    ).firstMatch(value);
-    _urlController.text = (match?.group(0) ?? value).replaceFirst(
-      RegExp(r'[.,;!?]+$'),
-      '',
-    );
-    widget.onSharedTextConsumed?.call();
-  }
-
-  Future<void> _refresh() async {
-    final raw = await AppHubPlatformChannel.listDownloads();
-    if (!mounted) return;
-    final now = DateTime.now();
-    final items = raw.map(HubDownloadTask.fromPlatformMap).toList();
-    for (final item in items) {
-      final old = _samples[item.id];
-      if (old != null && item.downloadedBytes >= old.$1) {
-        final seconds = now.difference(old.$2).inMilliseconds / 1000;
-        if (seconds > 0.2) {
-          _speeds[item.id] = ((item.downloadedBytes - old.$1) / seconds)
-              .round();
-        }
-      }
-      _samples[item.id] = (item.downloadedBytes, now);
-    }
-    final existing = items.map((item) => item.id).toSet();
-    _samples.removeWhere((id, _) => !existing.contains(id));
-    _speeds.removeWhere((id, _) => !existing.contains(id));
-    if (!_loading && items.isEmpty && _tasks.isEmpty) return;
-    setState(() {
-      _tasks = items;
-      _loading = false;
-    });
-  }
-
-  Future<void> _startDownload() async {
-    final strings = HubStrings.of(context);
-    final raw = _urlController.text.trim();
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        !const {'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      _showMessage(strings.downloadInvalidUrl);
-      return;
-    }
-    final host = uri.host.toLowerCase();
-    if (host == 't.me' ||
-        host.endsWith('.t.me') ||
-        host == 'telegram.me' ||
-        host.endsWith('.telegram.me')) {
-      setState(() => _section = 1);
-      _showMessage(strings.downloadTelegramPostLink);
-      return;
-    }
-    setState(() => _adding = true);
-    final id = await AppHubPlatformChannel.enqueueDownload(
-      uri.toString(),
-      title: _nameController.text.trim(),
-      connections: _connections,
-    );
-    if (!mounted) return;
-    setState(() => _adding = false);
-    if (id == null) {
-      _showMessage(strings.downloadEnqueueFailed);
-      return;
-    }
-    _urlController.clear();
-    _nameController.clear();
-    _showMessage(strings.downloadQueued);
-    await _refresh();
-  }
-
-  Future<void> _pasteLink() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (text.isEmpty || !mounted) return;
-    final match = RegExp(
-      r'https?://[^\s<>"\]\[)]+',
-      caseSensitive: false,
-    ).firstMatch(text);
-    _urlController.text = match?.group(0) ?? text;
-  }
-
-  Future<void> _cancel(HubDownloadTask task) async {
-    await AppHubPlatformChannel.cancelDownload(task.id);
-    await _refresh();
-  }
-
-  Future<void> _forget(HubDownloadTask task) async {
-    await AppHubPlatformChannel.forgetDownload(task.id);
-    await _refresh();
-  }
-
-  Future<void> _clearCompleted() async {
-    for (final t in _tasks.where((e) => e.isComplete)) {
-      await AppHubPlatformChannel.forgetDownload(t.id);
-    }
-    await _refresh();
-  }
-
-  Future<void> _pause(HubDownloadTask task) async {
-    await AppHubPlatformChannel.pauseDownload(task.id);
-    await _refresh();
-  }
-
-  Future<void> _resume(HubDownloadTask task) async {
-    await AppHubPlatformChannel.resumeDownload(task.id);
-    await _refresh();
-  }
-
-  Future<void> _open(HubDownloadTask task) async {
-    if (!await AppHubPlatformChannel.openDownload(task.id) && mounted) {
-      _showMessage(HubStrings.of(context).downloadOpenFailed);
-    }
-  }
-
-  Future<void> _copyLink(HubDownloadTask task) async {
-    await Clipboard.setData(ClipboardData(text: task.url));
-    if (mounted) {
-      _showMessage(HubStrings.of(context).tr('Link copied.', 'لینک کپی شد.'));
-    }
-  }
-
-  void _showMessage(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
-    );
-  }
-
-  String _formatBytes(int bytes) {
-    if (bytes < 0) return '—';
-    if (bytes < 1024) return '$bytes B';
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    var size = bytes / 1024;
-    var unit = 0;
-    while (size >= 1024 && unit < units.length - 1) {
-      size /= 1024;
-      unit++;
-    }
-    return '${size.toStringAsFixed(size >= 100 ? 0 : 1)} ${units[unit]}';
-  }
-
-  String _formatEta(int remainingBytes, int speedBps) {
-    if (remainingBytes <= 0 || speedBps <= 0) return '';
-    final sec = (remainingBytes / speedBps).ceil();
-    if (sec < 60) return '${sec}s';
-    final min = sec ~/ 60;
-    if (min < 60) return '${min}m ${sec % 60}s';
-    return '${min ~/ 60}h ${min % 60}m';
-  }
-
-  String _statusText(HubStrings s, String status) => switch (status) {
-    'pending' => s.downloadPending,
-    'running' => s.downloadRunning,
-    'paused' => s.downloadPaused,
-    'completed' => s.downloadCompleted,
-    _ => s.downloadFailed,
-  };
-
   @override
   void dispose() {
     _poller?.cancel();
@@ -231,321 +90,901 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     super.dispose();
   }
 
+  void _acceptSharedText(String? text) {
+    final trimmed = text?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == _lastSharedText) return;
+    _lastSharedText = trimmed;
+    _urlController.text = _extractFirstUrl(trimmed) ?? trimmed;
+    widget.onSharedTextConsumed?.call();
+  }
+
+  Future<void> _refresh({bool silent = false}) async {
+    if (!silent && mounted) setState(() => _loading = true);
+    try {
+      final results = await Future.wait([
+        AppHubPlatformChannel.listDownloads(),
+        AppHubPlatformChannel.tgState(),
+      ]);
+      if (!mounted) return;
+      final raw = results[0] as List<Map<Object?, Object?>>;
+      final tgState = results[1] as Map<String, dynamic>;
+
+      final now = DateTime.now();
+      final items = raw.map(HubDownloadTask.fromPlatformMap).toList();
+      for (final item in items) {
+        if (item.speedBps > 0) {
+          _speeds[item.id] = item.speedBps;
+          continue;
+        }
+        final old = _samples[item.id];
+        if (old != null && item.downloadedBytes >= old.$1) {
+          final seconds = now.difference(old.$2).inMilliseconds / 1000;
+          if (seconds > 0.2) {
+            _speeds[item.id] = ((item.downloadedBytes - old.$1) / seconds)
+                .round();
+          }
+        }
+        _samples[item.id] = (item.downloadedBytes, now);
+      }
+      setState(() {
+        _tasks = items;
+        _activeProxySpec = '${tgState['httpProxySpec'] ?? ''}';
+        _loading = false;
+      });
+    } finally {
+      if (mounted && _loading) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _startDownload({String? urlOverride, String? titleOverride}) async {
+    final strings = HubStrings.of(context);
+    var raw = (urlOverride ?? _urlController.text).trim();
+    if (raw.isEmpty) {
+      _showMessage(strings.downloadInvalidUrl);
+      return;
+    }
+    if (!raw.contains('://') && raw.contains('.')) {
+      raw = 'https://$raw';
+    }
+    final uri = Uri.tryParse(raw);
+    if (uri == null ||
+        !const {'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
+        uri.host.isEmpty) {
+      _showMessage(strings.downloadInvalidUrl);
+      return;
+    }
+
+    final host = uri.host.toLowerCase();
+    if (host == 't.me' ||
+        host.endsWith('.t.me') ||
+        host == 'telegram.me' ||
+        host.endsWith('.telegram.me')) {
+      if (!raw.contains('proxy?') && !raw.contains('socks?')) {
+        setState(() => _section = 1);
+        _showMessage(strings.downloadTelegramPostLink);
+        return;
+      }
+    }
+
+    setState(() => _adding = true);
+    final id = await AppHubPlatformChannel.enqueueDownload(
+      uri.toString(),
+      title: (titleOverride ?? _nameController.text).trim(),
+      connections: _connections,
+      category: _selectedNewCategory,
+      proxySpec: _useActiveProxy ? _activeProxySpec : '',
+    );
+    if (!mounted) return;
+    setState(() => _adding = false);
+    if (id == null) {
+      _showMessage(strings.downloadEnqueueFailed);
+      return;
+    }
+    if (urlOverride == null) {
+      _urlController.clear();
+      _nameController.clear();
+    }
+    _showMessage(strings.downloadQueued);
+    await _refresh(silent: true);
+  }
+
+  Future<void> _pasteUrl() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty || !mounted) return;
+    _urlController.text = _extractFirstUrl(text) ?? text;
+  }
+
+  Future<void> _promptRenameTask(HubDownloadTask task) async {
+    final s = HubStrings.of(context);
+    final ctrl = TextEditingController(text: task.title);
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.tr('Rename File', 'تغییر نام فایل')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(labelText: s.downloadNameLabel),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(s.save),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (updated == null || updated.isEmpty) return;
+    await AppHubPlatformChannel.renameDownload(task.id, updated);
+    await _refresh(silent: true);
+  }
+
+  Future<void> _promptCategoryForTasks(List<int> ids) async {
+    final s = HubStrings.of(context);
+    final customCtrl = TextEditingController();
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.assignCategories),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final c in _presetCategories)
+                    ActionChip(
+                      label: Text(_catLabel(s, c)),
+                      onPressed: () => Navigator.of(ctx).pop(c),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: customCtrl,
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: s.tr('Custom category name', 'نام دسته‌بندی دلخواه'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(s.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(customCtrl.text.trim()),
+            child: Text(s.apply),
+          ),
+        ],
+      ),
+    );
+    customCtrl.dispose();
+    if (chosen == null || chosen.isEmpty) return;
+    for (final id in ids) {
+      await AppHubPlatformChannel.setDownloadCategory(id, chosen);
+    }
+    await _refresh(silent: true);
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = HubStrings.of(context);
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final bottomPad = MediaQuery.paddingOf(context).bottom;
-    final active = _tasks.where((task) => task.isActive).length;
-    final done = _tasks.where((task) => task.isComplete).length;
-    final totalSpeed = _tasks
-        .where((t) => t.status == 'running')
+
+    final allCats = <String>{
+      'all',
+      'apk',
+      'video',
+      'audio',
+      'archive',
+      'document',
+      for (final t in _tasks) t.category,
+    };
+
+    final activeCount = _tasks.where((t) => t.isActive).length;
+    final completedCount = _tasks.where((t) => t.isComplete).length;
+    final totalActiveSpeed = _tasks
+        .where((t) => t.isActive)
         .fold<int>(0, (sum, t) => sum + (_speeds[t.id] ?? 0));
 
-    final visibleTasks = [
-      for (final t in _tasks)
-        if (_queueFilter == 'all' ||
-            (_queueFilter == 'active' && t.isActive) ||
-            t.status == _queueFilter)
-          t,
-    ];
+    final filtered = _tasks.where((t) {
+      if (_categoryFilter != 'all' && t.category != _categoryFilter) {
+        return false;
+      }
+      return switch (_queueFilter) {
+        'active' => t.isActive,
+        'paused' => t.isPaused,
+        'completed' => t.isComplete,
+        'failed' => t.isFailed,
+        _ => true,
+      };
+    }).toList();
 
-    return IceDragonBackdrop(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          leading: widget.onClose == null
-              ? null
-              : IconButton(
-                  tooltip: s.close,
-                  onPressed: widget.onClose,
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-          title: Text(
-            _section == 0
-                ? s.tr('Download Manager', 'دانلود منیجر')
-                : s.tr('Telegram Downloader', 'دانلودر تلگرام'),
-          ),
-          backgroundColor: Colors.transparent,
-          actions: [
-            IconButton(
-              tooltip: s.refresh,
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-            if (widget.onOpenSettings != null)
-              IconButton(
-                tooltip: s.appHubSettingsTitle,
-                onPressed: widget.onOpenSettings,
-                icon: const Icon(Icons.settings_outlined),
-              ),
-          ],
-        ),
-        body: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(14, 4, 14, 24 + bottomPad),
+    return Scaffold(
+      body: IceDragonBackdrop(
+        child: SafeArea(
+          child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Row(
+                  children: [
+                    if (widget.onClose != null)
+                      IconButton(
+                        tooltip: s.close,
+                        onPressed: widget.onClose,
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
+                    Expanded(
+                      child: Text(
+                        _section == 0
+                            ? s.tr('Download Manager', 'دانلود منیجر')
+                            : s.tr('Telegram Downloader', 'دانلودر تلگرام'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (_section == 0 && totalActiveSpeed > 0)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: DarkGlassPalette.mint.withValues(
+                              alpha: 0.16,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${_formatBytes(totalActiveSpeed)}/s',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: DarkGlassPalette.mint,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    IconButton(
+                      tooltip: s.refresh,
+                      onPressed: () => _refresh(),
+                      icon: _loading
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded),
+                    ),
+                    if (widget.onOpenSettings != null)
+                      IconButton(
+                        tooltip: s.navSettings,
+                        onPressed: widget.onOpenSettings,
+                        icon: const Icon(Icons.settings_outlined),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: SegmentedButton<int>(
-                  showSelectedIcon: false,
                   segments: [
-                    ButtonSegment<int>(
+                    ButtonSegment(
                       value: 0,
                       icon: const Icon(Icons.bolt_rounded, size: 18),
                       label: Text(s.tr('Download Manager', 'دانلود منیجر')),
                     ),
-                    ButtonSegment<int>(
+                    ButtonSegment(
                       value: 1,
-                      icon: const Icon(Icons.telegram_rounded, size: 18),
+                      icon: const Icon(Icons.telegram, size: 18),
                       label: Text(
                         s.tr('Telegram Downloader', 'دانلودر تلگرام'),
                       ),
                     ),
                   ],
                   selected: {_section},
-                  onSelectionChanged: (sel) =>
-                      setState(() => _section = sel.first),
+                  onSelectionChanged: (v) => setState(() => _section = v.first),
                 ),
               ),
-              if (_section == 1) ...[
-                TelegramTdPanel(dark: dark, formatBytes: _formatBytes),
-                const SizedBox(height: 24),
-              ] else ...[
-                GlassCard(
-                  dark: dark,
-                  accentColor: DarkGlassPalette.cyan,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 46,
-                            height: 46,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(15),
-                              gradient: const LinearGradient(
-                                colors: [
-                                  DarkGlassPalette.cyan,
-                                  DarkGlassPalette.purple,
-                                ],
+              Expanded(
+                child: _section == 1
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                        child: TelegramTdPanel(
+                          dark: dark,
+                          formatBytes: _formatBytes,
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _refresh,
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                          children: [
+                            _buildNewDownloadCard(s, theme, dark),
+                            const SizedBox(height: 14),
+                            _buildQueueHeaderBar(
+                              s,
+                              theme,
+                              activeCount,
+                              completedCount,
+                            ),
+                            if (_tasks.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 34,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    for (final cat in allCats)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 6,
+                                            ),
+                                        child: ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: Text(_catLabel(s, cat)),
+                                          selected: _categoryFilter == cat,
+                                          onSelected: (_) => setState(
+                                            () => _categoryFilter = cat,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            child: const Icon(
-                              Icons.downloading_rounded,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  s.tr('Download Manager', 'دانلود منیجر'),
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                              const SizedBox(height: 6),
+                              SizedBox(
+                                height: 34,
+                                child: ListView(
+                                  scrollDirection: Axis.horizontal,
+                                  children: [
+                                    for (final (key, label) in [
+                                      ('all', s.all),
+                                      ('active', s.downloadActive),
+                                      ('paused', s.tr('Paused', 'متوقف‌شده')),
+                                      ('completed', s.downloadCompleted),
+                                      ('failed', s.downloadFailed),
+                                    ])
+                                      Padding(
+                                        padding:
+                                            const EdgeInsetsDirectional.only(
+                                              end: 6,
+                                            ),
+                                        child: ChoiceChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: Text(label),
+                                          selected: _queueFilter == key,
+                                          onSelected: (_) => setState(
+                                            () => _queueFilter = key,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  s.downloadsSubtitle,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
+                              ),
+                            ],
+                            if (_multiSelect && filtered.isNotEmpty)
+                              _buildBatchToolbar(s, theme, filtered),
+                            const SizedBox(height: 10),
+                            if (filtered.isEmpty)
+                              _EmptyDownloads(s: s, dark: dark)
+                            else
+                              for (final task in filtered) ...[
+                                _DownloadTile(
+                                  task: task,
+                                  s: s,
+                                  dark: dark,
+                                  multiSelect: _multiSelect,
+                                  selected: _selectedIds.contains(task.id),
+                                  onToggleSelect: () => setState(() {
+                                    if (_selectedIds.contains(task.id)) {
+                                      _selectedIds.remove(task.id);
+                                    } else {
+                                      _selectedIds.add(task.id);
+                                    }
+                                  }),
+                                  speedBytesPerSecond: _speeds[task.id] ?? 0,
+                                  formatBytes: _formatBytes,
+                                  catLabel: _catLabel(s, task.category),
+                                  etaText: _etaText(task),
+                                  statusText: _statusText(s, task),
+                                  onPause: () async {
+                                    await AppHubPlatformChannel.pauseDownload(
+                                      task.id,
+                                    );
+                                    await _refresh(silent: true);
+                                  },
+                                  onResume: () async {
+                                    await AppHubPlatformChannel.resumeDownload(
+                                      task.id,
+                                    );
+                                    await _refresh(silent: true);
+                                  },
+                                  onRename: () => _promptRenameTask(task),
+                                  onChangeCategory: () =>
+                                      _promptCategoryForTasks([task.id]),
+                                  onFallbackSystem: () async {
+                                    await AppHubPlatformChannel.enqueueDownloadSystem(
+                                      task.url,
+                                      title: task.title,
+                                    );
+                                    _showMessage(stringsQueued(s));
+                                    await _refresh(silent: true);
+                                  },
+                                  onDownloadExtractedLink: (link) =>
+                                      _startDownload(
+                                        urlOverride: link.url,
+                                        titleOverride: link.title,
+                                      ),
+                                  onForgetListOnly: () async {
+                                    await AppHubPlatformChannel.forgetDownload(
+                                      task.id,
+                                    );
+                                    await _refresh(silent: true);
+                                  },
+                                  onDeleteFromStorage: () async {
+                                    await AppHubPlatformChannel.deleteDownloadAndFile(
+                                      task.id,
+                                    );
+                                    _showMessage(
+                                      s.tr(
+                                        'Deleted file & partial data from storage',
+                                        'فایل و بخش‌های ناقص به‌طور کامل از حافظه پاک شد',
+                                      ),
+                                    );
+                                    await _refresh(silent: true);
+                                  },
+                                  onOpen: () async {
+                                    final opened =
+                                        await AppHubPlatformChannel.openDownload(
+                                          task.id,
+                                        );
+                                    if (!opened && mounted) {
+                                      _showMessage(s.downloadOpenFailed);
+                                    }
+                                  },
                                 ),
+                                const SizedBox(height: 10),
                               ],
-                            ),
-                          ),
-                          if (totalSpeed > 0)
-                            _CountPill(
-                              label: '${_formatBytes(totalSpeed)}/s',
-                              count: active,
-                              color: DarkGlassPalette.mint,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _urlController,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.next,
-                        minLines: 1,
-                        maxLines: 3,
-                        decoration: InputDecoration(
-                          labelText: s.downloadUrlLabel,
-                          hintText: s.downloadUrlHint,
-                          prefixIcon: const Icon(Icons.link_rounded),
-                          suffixIcon: IconButton(
-                            tooltip: s.paste,
-                            onPressed: _pasteLink,
-                            icon: const Icon(Icons.content_paste_rounded),
-                          ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _nameController,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _startDownload(),
-                        decoration: InputDecoration(
-                          labelText: s.downloadNameLabel,
-                          hintText: s.downloadNameHint,
-                          prefixIcon: const Icon(
-                            Icons.drive_file_rename_outline_rounded,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      // ABDM / IDM multi-connection selector
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.hub_rounded,
-                            size: 16,
-                            color: DarkGlassPalette.cyan,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            s.tr('Connections:', 'اتصال همزمان:'),
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          for (final count in [1, 4, 8])
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 6),
-                              child: ChoiceChip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text('${count}x'),
-                                selected: _connections == count,
-                                onSelected: (_) =>
-                                    setState(() => _connections = count),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: _adding ? null : _startDownload,
-                        icon: _adding
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.download_rounded),
-                        label: Text(s.downloadStart),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        s.downloadQueue,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    _CountPill(
-                      label: s.downloadActive,
-                      count: active,
-                      color: DarkGlassPalette.cyan,
-                    ),
-                    const SizedBox(width: 6),
-                    _CountPill(
-                      label: s.downloadCompleted,
-                      count: done,
-                      color: DarkGlassPalette.mint,
-                    ),
-                  ],
-                ),
-                if (_tasks.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 36,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (final (key, label) in [
-                          ('all', s.all),
-                          ('active', s.downloadActive),
-                          ('paused', s.tr('Paused', 'مکث')),
-                          ('completed', s.downloadCompleted),
-                          ('failed', s.downloadFailed),
-                        ])
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(end: 6),
-                            child: ChoiceChip(
-                              label: Text(label),
-                              selected: _queueFilter == key,
-                              onSelected: (_) =>
-                                  setState(() => _queueFilter = key),
-                            ),
-                          ),
-                        if (done > 0)
-                          ActionChip(
-                            avatar: const Icon(
-                              Icons.cleaning_services_outlined,
-                              size: 15,
-                            ),
-                            label: Text(s.tr('Clear done', 'پاک‌سازی')),
-                            onPressed: _clearCompleted,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                if (_loading)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 36),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (visibleTasks.isEmpty)
-                  _EmptyDownloads(s: s, dark: dark)
-                else
-                  for (final task in visibleTasks) ...[
-                    _DownloadTile(
-                      task: task,
-                      s: s,
-                      dark: dark,
-                      speedBytesPerSecond: _speeds[task.id] ?? 0,
-                      formatBytes: _formatBytes,
-                      etaText: (task.status == 'running' &&
-                              task.totalBytes > task.downloadedBytes)
-                          ? _formatEta(
-                              task.totalBytes - task.downloadedBytes,
-                              _speeds[task.id] ?? 0,
-                            )
-                          : '',
-                      statusText: _statusText,
-                      onOpen: () => _open(task),
-                      onPause: () => _pause(task),
-                      onResume: () => _resume(task),
-                      onCancel: () => _cancel(task),
-                      onRetry: () => _resume(task),
-                      onCopyLink: () => _copyLink(task),
-                      onForget: () => _forget(task),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-              ],
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  String stringsQueued(HubStrings s) => s.downloadQueued;
+
+  Widget _buildNewDownloadCard(HubStrings s, ThemeData theme, bool dark) {
+    return GlassCard(
+      dark: dark,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [DarkGlassPalette.cyan, DarkGlassPalette.purple],
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.bolt_rounded, color: Colors.white),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.tr(
+                        'Multi-Stream Pro Downloader',
+                        'دانلود منیجر چندکاناله و پس‌زمینه',
+                      ),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      s.tr(
+                        'Auto-resume · Background service · Direct links & HTML pages',
+                        'ادامه خودکار · بدون قطع شدن در پس‌زمینه · استخراج خودکار لینک',
+                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _urlController,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: s.downloadUrlLabel,
+              hintText: 'https://example.com/app.apk',
+              prefixIcon: const Icon(Icons.link_rounded),
+              suffixIcon: IconButton(
+                tooltip: s.paste,
+                onPressed: _pasteUrl,
+                icon: const Icon(Icons.content_paste_rounded),
+              ),
+              filled: true,
+              fillColor: theme.colorScheme.surface.withValues(alpha: 0.4),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _nameController,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: s.downloadNameLabel,
+                    hintText: s.downloadNameHint,
+                    prefixIcon: const Icon(
+                      Icons.drive_file_rename_outline_rounded,
+                      size: 18,
+                    ),
+                    filled: true,
+                    fillColor: theme.colorScheme.surface.withValues(alpha: 0.4),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _selectedNewCategory,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: s.categoryColumn,
+                    filled: true,
+                    fillColor: theme.colorScheme.surface.withValues(alpha: 0.4),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: '',
+                      child: Text(s.tr('Auto', 'خودکار')),
+                    ),
+                    for (final c in _presetCategories)
+                      DropdownMenuItem(value: c, child: Text(_catLabel(s, c))),
+                  ],
+                  onChanged: (v) =>
+                      setState(() => _selectedNewCategory = v ?? ''),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              Icon(Icons.hub_rounded, size: 16, color: DarkGlassPalette.cyan),
+              Text(
+                s.tr('Streams:', 'اتصال:'),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              for (final count in [1, 4, 8, 16])
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text('${count}x'),
+                  selected: _connections == count,
+                  onSelected: (_) => setState(() => _connections = count),
+                ),
+              ActionChip(
+                avatar: Icon(
+                  _useActiveProxy
+                      ? Icons.vpn_lock_rounded
+                      : Icons.public_rounded,
+                  size: 15,
+                  color: _useActiveProxy && _activeProxySpec.isNotEmpty
+                      ? DarkGlassPalette.mint
+                      : null,
+                ),
+                label: Text(
+                  _useActiveProxy && _activeProxySpec.isNotEmpty
+                      ? s.tr('Proxy ON', 'پروکسی فعال')
+                      : s.tr('Proxy', 'تنظیم پروکسی'),
+                ),
+                onPressed: () {
+                  if (_activeProxySpec.isNotEmpty) {
+                    setState(() => _useActiveProxy = !_useActiveProxy);
+                  } else {
+                    unawaited(
+                      showMultiProxySheet(
+                        context,
+                        onChanged: () => unawaited(_refresh(silent: true)),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _adding ? null : () => _startDownload(),
+            icon: _adding
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_rounded),
+            label: Text(s.downloadStart),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueueHeaderBar(
+    HubStrings s,
+    ThemeData theme,
+    int active,
+    int completed,
+  ) {
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        Text(
+          s.downloadQueue,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _CountPill(
+              label: s.downloadActive,
+              count: active,
+              color: DarkGlassPalette.cyan,
+            ),
+            const SizedBox(width: 6),
+            _CountPill(
+              label: s.downloadCompleted,
+              count: completed,
+              color: DarkGlassPalette.mint,
+            ),
+            if (_tasks.isNotEmpty) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: s.tr('Start All', 'شروع همه'),
+                onPressed: () async {
+                  await AppHubPlatformChannel.resumeAllDownloads();
+                  await _refresh(silent: true);
+                },
+                icon: Icon(
+                  Icons.play_arrow_rounded,
+                  color: DarkGlassPalette.mint,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: s.tr('Pause All', 'توقف همه'),
+                onPressed: () async {
+                  await AppHubPlatformChannel.pauseAllDownloads();
+                  await _refresh(silent: true);
+                },
+                icon: Icon(
+                  Icons.pause_rounded,
+                  color: DarkGlassPalette.amber,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: s.multiSelect,
+                onPressed: () => setState(() {
+                  _multiSelect = !_multiSelect;
+                  _selectedIds.clear();
+                }),
+                icon: Icon(
+                  _multiSelect
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  color: _multiSelect ? DarkGlassPalette.cyan : null,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBatchToolbar(
+    HubStrings s,
+    ThemeData theme,
+    List<HubDownloadTask> filtered,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: DarkGlassPalette.purple.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton(
+              onPressed: () => setState(() {
+                if (_selectedIds.length == filtered.length) {
+                  _selectedIds.clear();
+                } else {
+                  _selectedIds
+                    ..clear()
+                    ..addAll(filtered.map((t) => t.id));
+                }
+              }),
+              child: Text(
+                _selectedIds.length == filtered.length
+                    ? s.clearSelection
+                    : s.selectAll,
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () async {
+                      for (final id in _selectedIds) {
+                        await AppHubPlatformChannel.resumeDownload(id);
+                      }
+                      await _refresh(silent: true);
+                    },
+              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+              label: Text(s.tr('Start', 'شروع')),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () async {
+                      for (final id in _selectedIds) {
+                        await AppHubPlatformChannel.pauseDownload(id);
+                      }
+                      await _refresh(silent: true);
+                    },
+              icon: const Icon(Icons.pause_rounded, size: 16),
+              label: Text(s.tr('Pause', 'توقف')),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () => _promptCategoryForTasks(_selectedIds.toList()),
+              icon: const Icon(Icons.folder_outlined, size: 16),
+              label: Text(s.categories),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _selectedIds.isEmpty
+                  ? null
+                  : () async {
+                      for (final id in _selectedIds) {
+                        await AppHubPlatformChannel.deleteDownloadAndFile(id);
+                      }
+                      setState(() => _selectedIds.clear());
+                      await _refresh(silent: true);
+                    },
+              icon: Icon(
+                Icons.delete_forever_rounded,
+                size: 16,
+                color: DarkGlassPalette.coral,
+              ),
+              label: Text(s.tr('Delete Files', 'حذف از حافظه')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _catLabel(HubStrings s, String cat) => switch (cat) {
+    'all' => s.all,
+    'apk' => 'APK',
+    'video' => s.tr('Video', 'ویدیو'),
+    'audio' => s.tr('Music', 'موزیک'),
+    'archive' => s.tr('Archive', 'فشرده'),
+    'document' => s.tr('Docs', 'اسناد'),
+    'other' => s.tr('Other', 'سایر'),
+    _ => cat,
+  };
+
+  String _statusText(HubStrings s, HubDownloadTask task) =>
+      switch (task.status) {
+        'pending' => s.downloadPending,
+        'running' => s.downloadRunning,
+        'paused' => s.downloadPaused,
+        'completed' => s.downloadCompleted,
+        _ => s.downloadFailed,
+      };
+
+  String _etaText(HubDownloadTask task) {
+    final speed = _speeds[task.id] ?? 0;
+    if (!task.isActive || speed <= 0 || task.totalBytes <= task.downloadedBytes) {
+      return '';
+    }
+    final remaining = (task.totalBytes - task.downloadedBytes) / speed;
+    if (remaining < 60) return '${remaining.round()}s';
+    final minutes = remaining ~/ 60;
+    final secs = (remaining % 60).round();
+    return '${minutes}m ${secs}s';
+  }
+
+  static String? _extractFirstUrl(String text) {
+    final match = RegExp(
+      r'https?://[^\s<>"\x27()]+',
+      caseSensitive: false,
+    ).firstMatch(text);
+    return match?.group(0);
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    var value = bytes.toDouble();
+    var idx = 0;
+    while (value >= 1024 && idx < units.length - 1) {
+      value /= 1024;
+      idx++;
+    }
+    return '${value.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
   }
 }
 
@@ -562,17 +1001,18 @@ class _CountPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
     decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: color.withValues(alpha: 0.25)),
+      color: color.withValues(alpha: 0.16),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: color.withValues(alpha: 0.4)),
     ),
     child: Text(
       '$label $count',
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+      style: TextStyle(
         color: color,
-        fontWeight: FontWeight.w800,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w700,
       ),
     ),
   );
@@ -588,13 +1028,13 @@ class _EmptyDownloads extends StatelessWidget {
   Widget build(BuildContext context) => GlassCard(
     dark: dark,
     child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 8),
+      padding: const EdgeInsets.symmetric(vertical: 20),
       child: Column(
         children: [
-          const Icon(
-            Icons.cloud_download_outlined,
-            size: 40,
-            color: DarkGlassPalette.cyan,
+          Icon(
+            Icons.download_for_offline_outlined,
+            size: 44,
+            color: dark ? DarkGlassPalette.cyan : Theme.of(context).primaryColor,
           ),
           const SizedBox(height: 10),
           Text(
@@ -603,13 +1043,11 @@ class _EmptyDownloads extends StatelessWidget {
               context,
             ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Text(
             s.downloadEmptyHint,
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),
@@ -622,236 +1060,305 @@ class _DownloadTile extends StatelessWidget {
     required this.task,
     required this.s,
     required this.dark,
+    required this.multiSelect,
+    required this.selected,
+    required this.onToggleSelect,
     required this.speedBytesPerSecond,
     required this.formatBytes,
+    required this.catLabel,
     required this.etaText,
     required this.statusText,
-    required this.onOpen,
     required this.onPause,
     required this.onResume,
-    required this.onCancel,
-    required this.onRetry,
-    required this.onCopyLink,
-    required this.onForget,
+    required this.onRename,
+    required this.onChangeCategory,
+    required this.onFallbackSystem,
+    required this.onDownloadExtractedLink,
+    required this.onForgetListOnly,
+    required this.onDeleteFromStorage,
+    required this.onOpen,
   });
 
   final HubDownloadTask task;
   final HubStrings s;
   final bool dark;
+  final bool multiSelect;
+  final bool selected;
+  final VoidCallback onToggleSelect;
   final int speedBytesPerSecond;
   final String Function(int) formatBytes;
+  final String catLabel;
   final String etaText;
-  final String Function(HubStrings, String) statusText;
-  final VoidCallback onOpen;
+  final String statusText;
   final VoidCallback onPause;
   final VoidCallback onResume;
-  final VoidCallback onCancel;
-  final VoidCallback onRetry;
-  final VoidCallback onCopyLink;
-  final VoidCallback onForget;
-
-  String _extBadge() {
-    final name = task.title;
-    final dot = name.lastIndexOf('.');
-    if (dot <= 0 || dot >= name.length - 1) return '';
-    final ext = name.substring(dot + 1).toUpperCase();
-    return ext.length <= 5 ? ext : '';
-  }
+  final VoidCallback onRename;
+  final VoidCallback onChangeCategory;
+  final VoidCallback onFallbackSystem;
+  final ValueChanged<DiscoveredDownloadLink> onDownloadExtractedLink;
+  final VoidCallback onForgetListOnly;
+  final VoidCallback onDeleteFromStorage;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusColor = switch (task.status) {
+    final accent = switch (task.status) {
       'completed' => DarkGlassPalette.mint,
       'failed' => DarkGlassPalette.coral,
-      'running' => DarkGlassPalette.cyan,
-      _ => DarkGlassPalette.amber,
+      'paused' => DarkGlassPalette.amber,
+      _ => DarkGlassPalette.cyan,
     };
-    final percent = task.progress;
-    final pctLabel = percent != null ? '${(percent * 100).round()}%' : '';
-    final details = task.totalBytes > 0
-        ? '${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}'
-        : formatBytes(task.downloadedBytes);
-    final speed = speedBytesPerSecond > 0 && task.status == 'running'
-        ? ' · ${formatBytes(speedBytesPerSecond)}/s'
-        : '';
-    final eta = etaText.isNotEmpty ? ' · $etaText' : '';
-    final host = Uri.tryParse(task.url)?.host ?? task.url;
-    final ext = _extBadge();
+
+    final icon = switch (task.category) {
+      'apk' => Icons.android_rounded,
+      'video' => Icons.movie_rounded,
+      'audio' => Icons.music_note_rounded,
+      'archive' => Icons.folder_zip_rounded,
+      _ => Icons.insert_drive_file_rounded,
+    };
+
+    final host = Uri.tryParse(task.url)?.host ?? '';
 
     return GlassCard(
       dark: dark,
-      padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(
-                    color: statusColor.withValues(alpha: 0.30),
+      child: InkWell(
+        onTap: multiSelect ? onToggleSelect : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (multiSelect)
+                  Checkbox(
+                    value: selected,
+                    onChanged: (_) => onToggleSelect(),
+                  ),
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: accent),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          InkWell(
+                            onTap: onChangeCategory,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: DarkGlassPalette.purple.withValues(
+                                  alpha: 0.18,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                catLabel,
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${task.connections}x',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: DarkGlassPalette.cyan,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (host.isNotEmpty)
+                            Text(
+                              host,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
-                child: Center(
-                  child: ext.isNotEmpty && !task.isComplete
-                      ? Text(
-                          ext,
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: statusColor,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 10,
+                PopupMenuButton<String>(
+                  onSelected: (action) {
+                    switch (action) {
+                      case 'rename':
+                        onRename();
+                      case 'cat':
+                        onChangeCategory();
+                      case 'forget':
+                        onForgetListOnly();
+                      case 'wipe':
+                        onDeleteFromStorage();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'rename',
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.drive_file_rename_outline_rounded,
+                            size: 18,
                           ),
-                        )
-                      : Icon(
-                          task.isComplete
-                              ? Icons.task_alt_rounded
-                              : Icons.insert_drive_file_outlined,
-                          color: statusColor,
-                        ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.title.isEmpty ? host : task.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
+                          const SizedBox(width: 8),
+                          Text(s.tr('Rename', 'تغییر نام')),
+                        ],
                       ),
                     ),
-                    Text(
-                      '$host${task.connections > 1 ? ' · ${task.connections}x' : ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                    PopupMenuItem(
+                      value: 'cat',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.folder_outlined, size: 18),
+                          const SizedBox(width: 8),
+                          Text(s.assignCategories),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'forget',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.playlist_remove_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          Text(s.tr('Remove from list', 'حذف فقط از لیست')),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'wipe',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_forever_rounded,
+                            size: 18,
+                            color: DarkGlassPalette.coral,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            s.tr(
+                              'Delete from storage',
+                              'حذف کامل از حافظه گوشی',
+                            ),
+                            style: TextStyle(color: DarkGlassPalette.coral),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: task.isComplete ? 1.0 : task.progress,
+                minHeight: 7,
+                backgroundColor: Colors.white12,
+                color: accent,
               ),
-              if (pctLabel.isNotEmpty && !task.isComplete)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 4),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
                   child: Text(
-                    pctLabel,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w800,
+                    '$statusText · ${formatBytes(task.downloadedBytes)}'
+                    '${task.totalBytes > 0 ? ' / ${formatBytes(task.totalBytes)}' : ''}'
+                    '${speedBytesPerSecond > 0 ? ' · ${formatBytes(speedBytesPerSecond)}/s' : ''}'
+                    '${etaText.isNotEmpty ? ' · $etaText' : ''}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-              PopupMenuButton<String>(
-                tooltip: s.downloadRemoveHistory,
-                onSelected: (v) {
-                  if (v == 'copy') {
-                    onCopyLink();
-                  } else {
-                    onForget();
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'copy',
-                    child: Text(s.tr('Copy link', 'کپی لینک')),
+                if (task.isComplete)
+                  FilledButton.tonalIcon(
+                    onPressed: onOpen,
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: Text(s.open),
+                  )
+                else if (task.isActive)
+                  IconButton.filledTonal(
+                    tooltip: s.tr('Pause', 'مکث'),
+                    onPressed: onPause,
+                    icon: const Icon(Icons.pause_rounded),
+                  )
+                else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (task.isFailed)
+                        TextButton(
+                          onPressed: onFallbackSystem,
+                          child: Text(
+                            s.tr('System DL', 'دانلودر سیستم'),
+                          ),
+                        ),
+                      IconButton.filledTonal(
+                        tooltip: s.downloadRetry,
+                        onPressed: onResume,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                      ),
+                    ],
                   ),
-                  PopupMenuItem(
-                    value: 'forget',
-                    child: Text(s.downloadRemoveHistory),
-                  ),
+              ],
+            ),
+            if (task.isFailed && task.reasonText.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                task.reasonText,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: DarkGlassPalette.coral,
+                ),
+              ),
+            ],
+            if (task.discoveredLinks.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final link in task.discoveredLinks.take(6))
+                    ActionChip(
+                      avatar: const Icon(Icons.download_rounded, size: 15),
+                      label: Text(
+                        link.title,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () => onDownloadExtractedLink(link),
+                    ),
                 ],
               ),
             ],
-          ),
-          if (task.isActive || task.status == 'paused') ...[
-            const SizedBox(height: 9),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(value: percent, minHeight: 6),
-            ),
           ],
-          const SizedBox(height: 7),
-          Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: statusColor,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${statusText(s, task.status)} · $details$speed$eta',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (task.isComplete)
-                IconButton(
-                  tooltip: s.downloadOpen,
-                  onPressed: onOpen,
-                  icon: const Icon(Icons.open_in_new_rounded, size: 20),
-                )
-              else if (task.status == 'failed') ...[
-                IconButton(
-                  tooltip: s.downloadRetry,
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded, size: 20),
-                ),
-                IconButton(
-                  tooltip: s.downloadRemoveHistory,
-                  onPressed: onForget,
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ] else if (task.status == 'paused') ...[
-                IconButton(
-                  tooltip: s.downloadRetry,
-                  onPressed: onResume,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                ),
-                IconButton(
-                  tooltip: s.downloadCancel,
-                  onPressed: onCancel,
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ] else ...[
-                IconButton(
-                  tooltip: s.downloadPaused,
-                  onPressed: onPause,
-                  icon: const Icon(Icons.pause_rounded, size: 20),
-                ),
-                IconButton(
-                  tooltip: s.downloadCancel,
-                  onPressed: onCancel,
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ],
-            ],
-          ),
-          if (task.status == 'failed' &&
-              (task.reason != 0 || task.reasonText.isNotEmpty))
-            Text(
-              task.reasonText.isEmpty
-                  ? 'Android download error ${task.reason}'
-                  : task.reasonText,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: DarkGlassPalette.coral,
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

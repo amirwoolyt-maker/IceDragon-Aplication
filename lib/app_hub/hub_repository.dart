@@ -20,6 +20,7 @@ class HubRepository {
     this.defaultSortMode = AppSortMode.nameAsc,
     this.geminiApiKey = '',
     this.aiProviderId = 'gemini',
+    this.aiModel = 'auto',
   }) : categories = categories ?? [...defaultAppCategories],
        appCategories = appCategories ?? {},
        collections = collections ?? [...defaultAppCollections],
@@ -42,6 +43,7 @@ class HubRepository {
   /// Kept in memory only; stored securely on Android via Keystore AES-GCM.
   String geminiApiKey;
   String aiProviderId;
+  String aiModel;
 
   /// Populated transiently if an older plaintext JSON had `gemini_api_key`,
   /// so [HubController] can migrate it to Android Keystore and wipe disk JSON.
@@ -147,6 +149,9 @@ class HubRepository {
       if (raw['ai_provider'] case final String ap when ap.trim().isNotEmpty) {
         repo.aiProviderId = ap.trim();
       }
+      if (raw['ai_model'] case final String am when am.trim().isNotEmpty) {
+        repo.aiModel = am.trim();
+      }
       if (raw['gemini_api_key'] case final String k when k.trim().isNotEmpty) {
         repo.legacyMigratedGeminiKey = k.trim();
       }
@@ -187,6 +192,7 @@ class HubRepository {
           'default_sort_mode': defaultSortMode.key,
           'boost_before_launch': boostBeforeLaunch,
           'ai_provider': aiProviderId,
+          'ai_model': aiModel,
         }),
       );
     } on FileSystemException {

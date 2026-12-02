@@ -45,17 +45,98 @@ class AppHubPlatformChannel {
     String url, {
     String title = '',
     int connections = 4,
+    String category = '',
+    String proxySpec = '',
   }) async {
     try {
       return await _channel.invokeMethod<int>('downloadEnqueue', {
         'url': url,
         'title': title,
         'connections': connections,
+        'category': category,
+        'proxySpec': proxySpec,
       });
     } on MissingPluginException {
       return null;
     } on PlatformException {
       return null;
+    }
+  }
+
+  static Future<int?> enqueueDownloadSystem(
+    String url, {
+    String title = '',
+  }) async {
+    try {
+      return await _channel.invokeMethod<int>('downloadEnqueueSystem', {
+        'url': url,
+        'title': title,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  static Future<bool> renameDownload(int id, String title) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadRename', {
+            'id': id,
+            'title': title,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> setDownloadCategory(int id, String category) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadSetCategory', {
+            'id': id,
+            'category': category,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<int> pauseAllDownloads() async {
+    try {
+      return await _channel.invokeMethod<int>('downloadPauseAll') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  static Future<int> resumeAllDownloads() async {
+    try {
+      return await _channel.invokeMethod<int>('downloadResumeAll') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  static Future<bool> deleteDownloadAndFile(int id) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadDeleteWithFile', {
+            'id': id,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 
@@ -550,6 +631,120 @@ class AppHubPlatformChannel {
             'path': path,
             'uri': uri,
             'mimeType': mimeType,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Configures native HTTP & Telegram download storage folder preference.
+  static Future<bool> setDownloadStorage(
+    String locationType, {
+    String customPath = '',
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('setDownloadStorage', {
+            'locationType': locationType,
+            'customPath': customPath,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgDeleteFile(int fileId, String localUri) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgDeleteFile', {
+            'fileId': fileId,
+            'localUri': localUri,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<List<Map<Object?, Object?>>> tgAddProxyLinks(
+    String rawText,
+  ) async {
+    try {
+      return await _channel.invokeListMethod<Map<Object?, Object?>>(
+            'tgAddProxyLinks',
+            {'rawText': rawText},
+          ) ??
+          const [];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static Future<List<Map<Object?, Object?>>> tgListProxies() async {
+    try {
+      return await _channel.invokeListMethod<Map<Object?, Object?>>(
+            'tgListProxies',
+          ) ??
+          const [];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
+  static Future<Map<String, dynamic>> tgTestProxies() async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'tgTestProxies',
+      );
+      if (raw == null) return const {};
+      return raw.map((k, v) => MapEntry(k.toString(), v));
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<bool> tgActivateProxy(String id) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgActivateProxy', {
+            'id': id,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgRemoveProxy(String id) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgRemoveProxy', {
+            'id': id,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> openExternalUrl(String url) async {
+    try {
+      return await _channel.invokeMethod<bool>('openExternalUrl', {
+            'url': url,
           }) ??
           false;
     } on MissingPluginException {

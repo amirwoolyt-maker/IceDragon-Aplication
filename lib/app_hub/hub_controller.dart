@@ -42,6 +42,10 @@ abstract class HubPlatform {
     required String uri,
     required String mimeType,
   });
+  Future<bool> setDownloadStorage(
+    String locationType, {
+    String customPath = '',
+  });
 }
 
 class AndroidHubPlatform implements HubPlatform {
@@ -157,6 +161,16 @@ class AndroidHubPlatform implements HubPlatform {
         uri: uri,
         mimeType: mimeType,
       );
+
+  @override
+  Future<bool> setDownloadStorage(
+    String locationType, {
+    String customPath = '',
+  }) =>
+      AppHubPlatformChannel.setDownloadStorage(
+        locationType,
+        customPath: customPath,
+      );
 }
 
 /// Shared state controller for App Manager, Multi-Store Hub, Phone Assistant,
@@ -196,6 +210,8 @@ class HubController extends ChangeNotifier {
   bool searchingStores = false;
   bool loadingRadar = false;
   bool runningAi = false;
+  bool loadingAiModels = false;
+  final Map<String, List<String>> discoveredAiModels = {};
 
   MultiStoreSearchResponse? searchResponse;
   List<UnifiedAppResult> radarApps = const [];
@@ -224,6 +240,10 @@ class HubController extends ChangeNotifier {
     } else if (r.geminiApiKey.isEmpty) {
       r.geminiApiKey = await platform.readSecret('gemini_api_key');
     }
+    await platform.setDownloadStorage(
+      r.downloadLocation.key,
+      customPath: r.customDownloadPath,
+    );
     await refreshInstalledApps();
   }
 
@@ -611,6 +631,7 @@ class HubController extends ChangeNotifier {
         fa: fa,
         geminiApiKey: repo.geminiApiKey,
         aiProviderId: repo.aiProviderId,
+        aiModel: repo.aiModel,
         proxyAddress: activeProxyAddress,
       );
     } catch (e) {
@@ -701,6 +722,10 @@ class HubController extends ChangeNotifier {
     if (customPath.trim().isNotEmpty) {
       repo.customDownloadPath = customPath.trim();
     }
+    await platform.setDownloadStorage(
+      type.key,
+      customPath: repo.customDownloadPath,
+    );
     notifyListeners();
     await repo.save();
   }
@@ -715,10 +740,36 @@ class HubController extends ChangeNotifier {
     final next = providerId.trim().isEmpty ? 'gemini' : providerId.trim();
     if (repo.aiProviderId == next) return;
     repo.aiProviderId = next;
+    repo.aiModel = 'auto';
     final secretName = next == 'gemini' ? 'gemini_api_key' : 'ai_key_$next';
     repo.geminiApiKey = await platform.readSecret(secretName);
     notifyListeners();
     await repo.save();
+  }
+
+  Future<void> setAiModel(String model) async {
+    final next = model.trim().isEmpty ? 'auto' : model.trim();
+    if (repo.aiModel == next) return;
+    repo.aiModel = next;
+    notifyListeners();
+    await repo.save();
+  }
+
+  Future<List<String>> discoverAiModels() async {
+    loadingAiModels = true;
+    notifyListeners();
+    try {
+      final models = await intelligence.fetchAvailableModels(
+        providerId: repo.aiProviderId,
+        apiKey: repo.geminiApiKey,
+        proxyAddress: activeProxyAddress,
+      );
+      discoveredAiModels[repo.aiProviderId] = models;
+      return models;
+    } finally {
+      loadingAiModels = false;
+      notifyListeners();
+    }
   }
 
   Future<void> setGeminiApiKey(String key) async {
@@ -729,5 +780,8 @@ class HubController extends ChangeNotifier {
         ? 'gemini_api_key'
         : 'ai_key_${repo.aiProviderId}';
     await platform.saveSecret(secretName, trimmed);
+    if (trimmed.isNotEmpty) {
+      unawaited(discoverAiModels());
+    }
   }
 }

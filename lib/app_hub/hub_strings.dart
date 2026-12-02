@@ -366,10 +366,12 @@ class HubStrings {
     'Built-in Smart Engine (Offline + Live Stores)',
     'موتور هوشمند داخلی + فروشگاه‌های زنده',
   );
-  String get aiModeGemini =>
-      tr('Gemini AI + Live Stores', 'هوش مصنوعی Gemini + فروشگاه‌های زنده');
+  String get aiModeGemini => tr(
+    'Selected AI Provider + Live Stores',
+    'هوش مصنوعی منتخب + فروشگاه‌های زنده',
+  );
   String get geminiApiKeyLabel =>
-      tr('Optional Gemini API Key', 'کلید Gemini API (اختیاری)');
+      tr('Optional AI API Key', 'کلید API هوش مصنوعی (اختیاری)');
   String get geminiApiKeyHint => tr(
     'Leave empty to use the built-in offline App Intelligence engine',
     'در صورت خالی بودن از موتور هوشمند داخلی بدون نیاز به کلید استفاده می‌شود',
@@ -396,16 +398,35 @@ class HubStrings {
   String get quickLanguageLabel => tr('App Language', 'زبان اپلیکیشن');
   String get appTitle => tr('Omnix', 'Omnix');
   String get navSettings => tr('Settings', 'تنظیمات');
-  String get themeLabel => tr('Appearance', 'ظاهر برنامه');
-  String get themeDark => tr('Dark Glass', 'شیشه‌ای تیره');
+  String get themeLabel => tr('Appearance & Seasonal Theme', 'ظاهر و تم برنامه');
+  String get themeDark => tr('Midnight', 'شیشه‌ای تیره');
   String get themeLight => tr('Light', 'روشن');
   String get themeSystem => tr('System', 'سیستم');
+  String get themeChristmas => tr('Christmas', 'کریسمس 🎄');
+  String get themeHalloween => tr('Halloween', 'هالووین 🎃');
+  String get aiProviderLabel =>
+      tr('AI Service Provider', 'سرویس هوش مصنوعی');
+  String get aiModelLabel => tr('AI Model', 'انتخاب مدل هوش مصنوعی');
+  String get aiAutoBestModel =>
+      tr('Auto (Best available model)', 'خودکار (بهترین مدل موجود)');
+  String get aiRefreshModels =>
+      tr('Discover live models', 'دریافت مدل‌های فعال از API');
+  String get seasonalStoresTitle => tr(
+    'Seasonal Highlights: Christmas & Halloween',
+    'بخش ویژه: کریسمس و هالووین 🎄🎃',
+  );
+  String get speedBoostBoostNow =>
+      tr('Turbo Clean & Boost', 'اسپید بوست فوری');
+  String get speedBoostTopCacheTitle => tr(
+    'Top Heavy-Cache Apps (1-Tap Clean)',
+    'برنامه‌های دارای کش زیاد (پاکسازی با یک لمس)',
+  );
   // Download Storage Location
   String get downloadLocationTitle =>
       tr('Download Storage Location', 'محل ذخیره فایل‌ها و دانلودها');
   String get downloadLocationSubtitle => tr(
-    'Choose where downloaded apps and updates are saved (App default, Downloads, or custom)',
-    'انتخاب مسیر ذخیره فایل‌ها و برنامه‌های دانلودی (پیشنهادی برنامه، پوشه دانلودها یا دلخواه)',
+    'Sets where files, APKs and videos from Download Manager & Telegram Downloader are saved on your device.',
+    'تعیین مسیر پیش‌فرض برای ذخیره فایل‌ها، نصبی‌ها (APK) و ویدیوهای «دانلود منیجر» و «دانلودر تلگرام» روی حافظه گوشی.',
   );
   String get downloadLocationRecommended => tr(
     'Recommended (Downloads/Omnix)',
@@ -459,8 +480,8 @@ class HubStrings {
     'بلافاصله بعد از نصب بدون هیچ دسترسی پیچیده یا دسترسی به فایل‌های شخصی کار می‌کند.',
   );
   String get appHubTagline => tr(
-    'Standalone Smart App Hub · Release v1.1.0',
-    'هاب هوشمند مستقل برنامه‌ها · نسخه ۱.۱.۰',
+    'Omnix Smart App & Download Hub · v1.0.0',
+    'هاب هوشمند مدیریت و دانلود Omnix · نسخه ۱.۰.۰',
   );
   String get storageUsedLabel => tr('Used storage', 'فضای پر شده');
   String get ramAvailableLabel => tr('Available RAM', 'رم در دسترس');

@@ -44,12 +44,20 @@ class _IceDragonHubAppState extends State<IceDragonHubApp> {
       listenable: widget.settings,
       builder: (context, _) {
         final lang = widget.settings.language.trim();
-        return MaterialApp(
-          onGenerateTitle: (ctx) => HubStrings.of(ctx).appTitle,
-          debugShowCheckedModeBanner: false,
-          theme: buildLightGlassTheme(),
-          darkTheme: buildDarkGlassTheme(),
-          themeMode: widget.settings.themeMode,
+        final visual = widget.settings.visualTheme;
+        final activeDarkTheme = switch (visual) {
+          AppVisualTheme.christmas => buildChristmasGlassTheme(),
+          AppVisualTheme.halloween => buildHalloweenGlassTheme(),
+          _ => buildDarkGlassTheme(),
+        };
+        return OmnixThemeScope(
+          visualTheme: visual,
+          child: MaterialApp(
+            onGenerateTitle: (ctx) => HubStrings.of(ctx).appTitle,
+            debugShowCheckedModeBanner: false,
+            theme: buildLightGlassTheme(),
+            darkTheme: activeDarkTheme,
+            themeMode: widget.settings.themeMode,
           locale: lang.isEmpty ? null : Locale(lang),
           supportedLocales: const [Locale('en'), Locale('fa')],
           localizationsDelegates: const [
@@ -76,6 +84,7 @@ class _IceDragonHubAppState extends State<IceDragonHubApp> {
               );
             },
           ),
+        ),
         );
       },
     );

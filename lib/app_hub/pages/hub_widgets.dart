@@ -456,6 +456,293 @@ Future<AppCollection?> showNewCollectionDialog(
   ),
 );
 
+/// Phone-wide Turbine Speed Boost dialog with live RAM gauge, cache sweep,
+/// and 1-tap shortcuts to clean high-cache installed apps (#SpeedBoost).
+Future<void> showPhoneSpeedBoostDialog(
+  BuildContext context,
+  HubController hub,
+) => showDialog<void>(
+  context: context,
+  builder: (_) => _PhoneSpeedBoostDialog(hub: hub),
+);
+
+class _PhoneSpeedBoostDialog extends StatefulWidget {
+  const _PhoneSpeedBoostDialog({required this.hub});
+
+  final HubController hub;
+
+  @override
+  State<_PhoneSpeedBoostDialog> createState() => _PhoneSpeedBoostDialogState();
+}
+
+class _PhoneSpeedBoostDialogState extends State<_PhoneSpeedBoostDialog>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spinCtrl;
+  BoostReport? _report;
+  bool _running = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _spinCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+    unawaited(_runBoost());
+  }
+
+  @override
+  void dispose() {
+    _spinCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runBoost() async {
+    if (mounted) setState(() => _running = true);
+    final report = await widget.hub.platform.boostMemory('com.icedragon.apphub');
+    await widget.hub.refreshInstalledApps();
+    if (!mounted) return;
+    _spinCtrl.stop();
+    setState(() {
+      _report = report;
+      _running = false;
+    });
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    var v = bytes.toDouble();
+    var idx = 0;
+    while (v >= 1024 && idx < units.length - 1) {
+      v /= 1024;
+      idx++;
+    }
+    return '${v.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = HubStrings.of(context);
+    final theme = Theme.of(context);
+    final report = _report;
+    final heavyCacheApps =
+        widget.hub.installedApps
+            .where((a) => !a.system && a.cacheBytes >= 15 * 1024 * 1024)
+            .toList()
+          ..sort((a, b) => b.cacheBytes.compareTo(a.cacheBytes));
+    final topCache = heavyCacheApps.take(4).toList(growable: false);
+
+    final totalRam = report?.totalRamBytes ?? 0;
+    final afterRam = report?.afterAvailBytes ?? 0;
+    final gained = report?.gainedBytes ?? 0;
+    final usedRatio = totalRam > 0
+        ? ((totalRam - afterRam) / totalRam).clamp(0.0, 1.0)
+        : 0.0;
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          RotationTransition(
+            turns: _running ? _spinCtrl : const AlwaysStoppedAnimation(0),
+            child: Icon(
+              Icons.rocket_launch_rounded,
+              color: DarkGlassPalette.cyan,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              s.speedBoostTitle,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_running) ...[
+                const SizedBox(height: 12),
+                LinearProgressIndicator(
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(999),
+                  color: DarkGlassPalette.cyan,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  s.speedBoostOptimizingRam,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ] else if (report != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        DarkGlassPalette.cyan.withValues(alpha: 0.16),
+                        DarkGlassPalette.mint.withValues(alpha: 0.14),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: DarkGlassPalette.cyan.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.speed_rounded,
+                            color: DarkGlassPalette.mint,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              gained > 0
+                                  ? s.tr(
+                                      '+${_fmtBytes(gained)} RAM freed',
+                                      '+${_fmtBytes(gained)} رم آزاد شد',
+                                    )
+                                  : s.tr(
+                                      'Memory & cache optimized',
+                                      'رم و کش دستگاه بهینه شد',
+                                    ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: DarkGlassPalette.mint,
+                              ),
+                            ),
+                          ),
+                          if (report.processesTrimmed > 0)
+                            IcePillBadge(
+                              text: s.tr(
+                                '${report.processesTrimmed} tasks',
+                                '${report.processesTrimmed} پردازش',
+                              ),
+                              color: DarkGlassPalette.cyan,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: usedRatio,
+                          minHeight: 8,
+                          backgroundColor: Colors.white12,
+                          color: usedRatio > 0.85
+                              ? DarkGlassPalette.amber
+                              : DarkGlassPalette.cyan,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        s.tr(
+                          '${_fmtBytes(afterRam)} free of ${_fmtBytes(totalRam)} RAM',
+                          'رم آزاد: ${_fmtBytes(afterRam)} از ${_fmtBytes(totalRam)}',
+                        ),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (topCache.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  s.speedBoostTopCacheTitle,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final app in topCache)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surfaceContainerHighest
+                            .withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          AppIconBadge(
+                            iconFuture: widget.hub.iconFor(app.package),
+                            size: 32,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  app.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  s.tr(
+                                    'Cache: ${_fmtBytes(app.cacheBytes)}',
+                                    'کش: ${_fmtBytes(app.cacheBytes)}',
+                                  ),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: DarkGlassPalette.amber,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => widget.hub.platform.openAppSettings(
+                              app.package,
+                            ),
+                            child: Text(s.tr('Clean', 'پاکسازی')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(s.close),
+        ),
+        FilledButton.icon(
+          onPressed: _running ? null : _runBoost,
+          icon: const Icon(Icons.bolt_rounded, size: 18),
+          label: Text(s.speedBoostBoostNow),
+        ),
+      ],
+    );
+  }
+}
+
 class _CreateCategoryDialog extends StatefulWidget {
   const _CreateCategoryDialog({required this.hub, required this.s});
 
