@@ -1,6 +1,8 @@
 package com.icedragon.apphub
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -104,6 +106,12 @@ class ChunkedDownloader(private val context: Context) {
     @Volatile
     private var unlimitedConcurrency: Boolean = prefs.getBoolean(KEY_UNLIMITED_CONCURRENCY, false)
 
+    @Volatile
+    private var speedLimitKbps: Int = prefs.getInt(KEY_SPEED_LIMIT_KBPS, 0)
+
+    @Volatile
+    private var wifiOnly: Boolean = prefs.getBoolean(KEY_WIFI_ONLY, false)
+
     init {
         System.setProperty("http.maxConnections", "32")
         loadPersistedTasks()
@@ -116,6 +124,32 @@ class ChunkedDownloader(private val context: Context) {
     }
 
     fun isUnlimitedConcurrency(): Boolean = unlimitedConcurrency
+
+    fun setSpeedLimitKbps(kbps: Int) {
+        speedLimitKbps = kbps.coerceAtLeast(0)
+        prefs.edit().putInt(KEY_SPEED_LIMIT_KBPS, speedLimitKbps).apply()
+    }
+
+    fun getSpeedLimitKbps(): Int = speedLimitKbps
+
+    fun setWifiOnly(enabled: Boolean) {
+        wifiOnly = enabled
+        prefs.edit().putBoolean(KEY_WIFI_ONLY, enabled).apply()
+        if (enabled && !isOnWifi()) {
+            pauseAll()
+        } else {
+            dispatchQueue()
+        }
+    }
+
+    fun isWifiOnly(): Boolean = wifiOnly
+
+    private fun isOnWifi(): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
 
     fun maxConcurrentLimit(): Int = if (unlimitedConcurrency) UNLIMITED_CONCURRENT else DEFAULT_CONCURRENT_LIMIT
 
@@ -299,6 +333,10 @@ class ChunkedDownloader(private val context: Context) {
     }
 
     private fun dispatchQueue() {
+        if (wifiOnly && !isOnWifi()) {
+            syncForeground()
+            return
+        }
         val toStart = mutableListOf<TaskState>()
         synchronized(queueLock) {
             var activeRunning = tasks.values.count { it.status == STATUS_RUNNING }
@@ -863,7 +901,7 @@ class ChunkedDownloader(private val context: Context) {
         }
     }
 
-    private class SpeedMeter(private val task: TaskState, initialBytes: Long) {
+    private inner class SpeedMeter(private val task: TaskState, initialBytes: Long) {
         private var lastTime = System.currentTimeMillis()
         private var lastBytes = initialBytes
 
@@ -871,10 +909,22 @@ class ChunkedDownloader(private val context: Context) {
         fun sample(currentBytes: Long) {
             val now = System.currentTimeMillis()
             val dt = now - lastTime
-            if (dt >= 700L) {
+            val limitKbps = speedLimitKbps
+            if (limitKbps > 0 && dt > 0) {
                 val delta = max(0L, currentBytes - lastBytes)
-                task.speedBps = (delta * 1000L) / dt
-                lastTime = now
+                val maxBytesForDt = (limitKbps * 1000L * dt) / 1000L
+                if (delta > maxBytesForDt) {
+                    val expectedMs = (delta * 1000L) / (limitKbps * 1000L)
+                    val sleepMs = (expectedMs - dt).coerceIn(10L, 1200L)
+                    runCatching { Thread.sleep(sleepMs) }
+                }
+            }
+            val afterNow = System.currentTimeMillis()
+            val afterDt = afterNow - lastTime
+            if (afterDt >= 700L) {
+                val delta = max(0L, currentBytes - lastBytes)
+                task.speedBps = (delta * 1000L) / afterDt
+                lastTime = afterNow
                 lastBytes = currentBytes
             }
         }
@@ -1015,6 +1065,8 @@ class ChunkedDownloader(private val context: Context) {
         private const val PREFS_NAME = "icedragon_chunked_downloader"
         private const val TASKS_KEY = "tasks_json"
         private const val KEY_UNLIMITED_CONCURRENCY = "unlimited_concurrency"
+        private const val KEY_SPEED_LIMIT_KBPS = "speed_limit_kbps"
+        private const val KEY_WIFI_ONLY = "wifi_only"
         private const val DEFAULT_CONCURRENT_LIMIT = 3
         private const val UNLIMITED_CONCURRENT = 64
         private const val OPTIMAL_CONNECTIONS = 8

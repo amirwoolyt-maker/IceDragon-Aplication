@@ -842,6 +842,52 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<bool> setDownloadSpeedLimit(int kbps) async {
+    try {
+      return await _channel.invokeMethod<bool>('setDownloadSpeedLimit', {
+            'kbps': kbps,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<int> getDownloadSpeedLimit() async {
+    try {
+      return await _channel.invokeMethod<int>('getDownloadSpeedLimit') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  static Future<bool> setDownloadWifiOnly(bool enabled) async {
+    try {
+      return await _channel.invokeMethod<bool>('setDownloadWifiOnly', {
+            'enabled': enabled,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> getDownloadWifiOnly() async {
+    try {
+      return await _channel.invokeMethod<bool>('getDownloadWifiOnly') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static Future<bool> openExternalUrl(String url) async {
     try {
       return await _channel.invokeMethod<bool>('openExternalUrl', {

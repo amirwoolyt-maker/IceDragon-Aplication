@@ -41,6 +41,10 @@ class DownloadForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_PAUSE_ALL || intent?.action == ACTION_RESUME_ALL) {
+            actionListener?.invoke(intent.action!!)
+            return START_STICKY
+        }
 
         isRunning.set(true)
         acquireWakeLock()
@@ -97,6 +101,11 @@ class DownloadForegroundService : Service() {
         private const val CHANNEL_ID = "omnix_downloads_channel"
         private const val NOTIF_ID = 42081
         private const val ACTION_STOP = "com.icedragon.apphub.STOP_DOWNLOAD_SERVICE"
+        const val ACTION_PAUSE_ALL = "com.icedragon.apphub.PAUSE_ALL_DOWNLOADS"
+        const val ACTION_RESUME_ALL = "com.icedragon.apphub.RESUME_ALL_DOWNLOADS"
+
+        @Volatile
+        var actionListener: ((String) -> Unit)? = null
 
         private val sources = ConcurrentHashMap<String, SourceProgress>()
         private val isRunning = AtomicBoolean(false)
@@ -206,6 +215,32 @@ class DownloadForegroundService : Service() {
             if (pendingIntent != null) {
                 builder.setContentIntent(pendingIntent)
             }
+            val pausePi = PendingIntent.getService(
+                context,
+                1,
+                Intent(context, DownloadForegroundService::class.java).setAction(ACTION_PAUSE_ALL),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val resumePi = PendingIntent.getService(
+                context,
+                2,
+                Intent(context, DownloadForegroundService::class.java).setAction(ACTION_RESUME_ALL),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_pause,
+                    "Pause All",
+                    pausePi,
+                ).build(),
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_play,
+                    "Resume",
+                    resumePi,
+                ).build(),
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }

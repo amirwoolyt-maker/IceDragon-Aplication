@@ -292,6 +292,66 @@ class _DoctorView extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
+                const SizedBox(height: 10),
+                if (report.largeApps.any((a) => a.cacheBytes > 10000000)) ...[
+                  Text(
+                    s.tr(
+                      'Suggested Cache Cleanup:',
+                      'پیشنهادهای پاکسازی کش:',
+                    ),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final app
+                      in report.largeApps
+                          .where((a) => a.cacheBytes > 10000000)
+                          .take(3))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '• ${app.label}: ${formatStorageBytes(app.cacheBytes)} ${s.tr("cache", "کش")}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () =>
+                                hub.platform.openAppSettings(app.package),
+                            child: Text(s.tr('Clear Cache', 'پاک کردن کش')),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => StorageCleanerPage(hub: hub),
+                        ),
+                      ),
+                      icon: const Icon(Icons.cleaning_services_rounded, size: 17),
+                      label: Text(
+                        s.tr(
+                          'Open Storage Cleaner',
+                          'پاکسازی فایل‌های حجیم و تکراری',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

@@ -49,6 +49,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   String _categoryFilter = 'all';
   String _selectedNewCategory = ''; // '' = Auto
   String? _lastSharedText;
+  String _searchQuery = '';
+  String _sortMode = 'newest'; // newest | size | name
+  int _speedLimitKbps = 0;
+  bool _wifiOnly = false;
+  final Set<int> _scheduledIds = {};
+  TimeOfDay? _scheduleStart;
+  TimeOfDay? _scheduleStop;
+  Timer? _scheduleTimer;
 
   static const _presetCategories = [
     'apk',
@@ -64,10 +72,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     super.initState();
     _acceptSharedText(widget.sharedText);
     unawaited(_refresh(silent: true));
+    unawaited(_loadDownloaderPrefs());
     _poller = Timer.periodic(const Duration(milliseconds: 1400), (_) {
       if (_tasks.any((t) => t.isActive)) {
         unawaited(_refresh(silent: true));
       }
+    });
+    _scheduleTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      unawaited(_checkScheduleTick());
     });
   }
 
@@ -82,6 +94,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   @override
   void dispose() {
     _poller?.cancel();
+    _scheduleTimer?.cancel();
     _urlController.dispose();
     _nameController.dispose();
     super.dispose();
@@ -182,6 +195,237 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     }
     _showMessage(strings.downloadQueued);
     await _refresh(silent: true);
+  }
+
+  Future<void> _loadDownloaderPrefs() async {
+    final limit = await AppHubPlatformChannel.getDownloadSpeedLimit();
+    final wifi = await AppHubPlatformChannel.getDownloadWifiOnly();
+    if (!mounted) return;
+    setState(() {
+      _speedLimitKbps = limit;
+      _wifiOnly = wifi;
+    });
+  }
+
+  Future<void> _checkScheduleTick() async {
+    if (!mounted) return;
+    final now = TimeOfDay.fromDateTime(DateTime.now());
+    final nowMin = now.hour * 60 + now.minute;
+    if (_scheduleStart != null && _scheduledIds.isNotEmpty) {
+      final startMin = _scheduleStart!.hour * 60 + _scheduleStart!.minute;
+      if (nowMin == startMin) {
+        final ids = _scheduledIds.toList();
+        _scheduledIds.clear();
+        _scheduleStart = null;
+        for (final id in ids) {
+          await AppHubPlatformChannel.resumeDownload(id);
+        }
+        if (mounted) setState(() {});
+        await _refresh(silent: true);
+      }
+    }
+    if (_scheduleStop != null) {
+      final stopMin = _scheduleStop!.hour * 60 + _scheduleStop!.minute;
+      if (nowMin == stopMin) {
+        _scheduleStop = null;
+        await AppHubPlatformChannel.pauseAllDownloads();
+        if (mounted) setState(() {});
+        await _refresh(silent: true);
+      }
+    }
+  }
+
+  Future<void> _showSpeedAndWifiSheet(HubStrings s) async {
+    int tempLimit = _speedLimitKbps;
+    bool tempWifi = _wifiOnly;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                s.tr('Speed Limit & Wi-Fi Only', 'محدودیت سرعت و حالت وای‌فای'),
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in <(int, String)>[
+                    (0, s.tr('Unlimited', 'نامحدود')),
+                    (512, '512 KB/s'),
+                    (1000, '1 MB/s'),
+                    (2000, '2 MB/s'),
+                    (5000, '5 MB/s'),
+                  ])
+                    ChoiceChip(
+                      label: Text(entry.$2),
+                      selected: tempLimit == entry.$1,
+                      onSelected: (_) async {
+                        setSheet(() => tempLimit = entry.$1);
+                        await AppHubPlatformChannel.setDownloadSpeedLimit(
+                          entry.$1,
+                        );
+                        if (mounted) setState(() => _speedLimitKbps = entry.$1);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(s.tr('Download on Wi-Fi only', 'دانلود فقط با وای‌فای')),
+                subtitle: Text(
+                  s.tr(
+                    'Pauses active downloads if switched to mobile data',
+                    'در صورت قطع وای‌فای، دانلودها متوقف می‌شوند',
+                  ),
+                ),
+                value: tempWifi,
+                onChanged: (v) async {
+                  setSheet(() => tempWifi = v);
+                  await AppHubPlatformChannel.setDownloadWifiOnly(v);
+                  if (mounted) setState(() => _wifiOnly = v);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSchedulerDialog(HubStrings s) async {
+    final candidates = _tasks.where((t) => !t.isComplete).toList();
+    if (candidates.isEmpty) {
+      _showMessage(
+        s.tr('No pending or paused downloads to schedule.', 'فایلی در صف برای زمان‌بندی وجود ندارد.'),
+      );
+      return;
+    }
+    final pickedIds = <int>{
+      for (final t in candidates) t.id,
+    };
+    TimeOfDay start = _scheduleStart ?? TimeOfDay.now();
+    TimeOfDay? stop = _scheduleStop;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(s.tr('Download Scheduler', 'زمان‌بندی دانلودها')),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    s.tr(
+                      'Order: FIFO queue (max 3 concurrent). When one finishes, the next starts automatically.',
+                      'ترتیب دانلود: به ترتیب صف (FIFO) و حداکثر ۳ فایل همزمان؛ با اتمام هر فایل، بعدی خودکار شروع می‌شود.',
+                    ),
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final t = await showTimePicker(
+                              context: ctx,
+                              initialTime: start,
+                            );
+                            if (t != null) setDlg(() => start = t);
+                          },
+                          icon: const Icon(Icons.schedule_rounded, size: 17),
+                          label: Text(
+                            '${s.tr("Start", "شروع")}: ${start.format(ctx)}',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final t = await showTimePicker(
+                              context: ctx,
+                              initialTime: stop ?? start,
+                            );
+                            if (t != null) setDlg(() => stop = t);
+                          },
+                          icon: const Icon(Icons.timer_off_rounded, size: 17),
+                          label: Text(
+                            stop == null
+                                ? s.tr('Stop (Optional)', 'توقف (اختیاری)')
+                                : '${s.tr("Stop", "توقف")}: ${stop!.format(ctx)}',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (final t in candidates)
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: pickedIds.contains(t.id),
+                      onChanged: (v) => setDlg(() {
+                        if (v == true) {
+                          pickedIds.add(t.id);
+                        } else {
+                          pickedIds.remove(t.id);
+                        }
+                      }),
+                      title: Text(
+                        t.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(s.cancel),
+            ),
+            FilledButton(
+              onPressed: pickedIds.isEmpty
+                  ? null
+                  : () => Navigator.of(ctx).pop(true),
+              child: Text(s.tr('Save Schedule', 'ثبت زمان‌بندی')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() {
+        _scheduledIds
+          ..clear()
+          ..addAll(pickedIds);
+        _scheduleStart = start;
+        _scheduleStop = stop;
+      });
+      _showMessage(
+        s.tr(
+          'Scheduled ${pickedIds.length} files for ${start.format(context)}',
+          '${pickedIds.length} فایل برای ساعت ${start.format(context)} زمان‌بندی شد',
+        ),
+      );
+    }
   }
 
   Future<void> _pasteUrl() async {
@@ -438,6 +682,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       if (_categoryFilter != 'all' && t.category != _categoryFilter) {
         return false;
       }
+      if (_searchQuery.trim().isNotEmpty) {
+        final q = _searchQuery.trim().toLowerCase();
+        if (!t.title.toLowerCase().contains(q) &&
+            !t.url.toLowerCase().contains(q)) {
+          return false;
+        }
+      }
       return switch (_queueFilter) {
         'active' => t.isActive,
         'paused' => t.isPaused,
@@ -446,6 +697,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         _ => true,
       };
     }).toList();
+    if (_sortMode == 'size') {
+      filtered.sort((a, b) => b.totalBytes.compareTo(a.totalBytes));
+    } else if (_sortMode == 'name') {
+      filtered.sort(
+        (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      );
+    }
 
     return Scaffold(
       body: IceDragonBackdrop(
@@ -904,6 +1162,26 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
+                tooltip: s.tr('Scheduler', 'زمان‌بندی'),
+                onPressed: () => _showSchedulerDialog(s),
+                icon: Icon(
+                  Icons.schedule_rounded,
+                  color: _scheduleStart != null ? DarkGlassPalette.cyan : null,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: s.tr('Speed Limit & Wi-Fi', 'محدودیت سرعت و وای‌فای'),
+                onPressed: () => _showSpeedAndWifiSheet(s),
+                icon: Icon(
+                  Icons.speed_rounded,
+                  color: (_speedLimitKbps > 0 || _wifiOnly)
+                      ? DarkGlassPalette.cyan
+                      : null,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: s.multiSelect,
                 onPressed: () => setState(() {
                   _multiSelect = !_multiSelect;
@@ -919,6 +1197,61 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             ],
           ],
         ),
+        if (_tasks.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    hintText: s.tr('Search downloads…', 'جستجو در دانلودها…'),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: s.tr('Sort', 'مرتب‌سازی'),
+                initialValue: _sortMode,
+                onSelected: (v) => setState(() => _sortMode = v),
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: 'newest',
+                    child: Text(s.tr('Newest', 'جدیدترین')),
+                  ),
+                  PopupMenuItem(
+                    value: 'size',
+                    child: Text(s.tr('Largest', 'بزرگ‌ترین')),
+                  ),
+                  PopupMenuItem(
+                    value: 'name',
+                    child: Text(s.tr('Name', 'نام')),
+                  ),
+                ],
+                child: Chip(
+                  avatar: const Icon(Icons.sort_rounded, size: 16),
+                  label: Text(
+                    _sortMode == 'size'
+                        ? s.tr('Size', 'حجم')
+                        : _sortMode == 'name'
+                        ? s.tr('Name', 'نام')
+                        : s.tr('Newest', 'جدیدترین'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

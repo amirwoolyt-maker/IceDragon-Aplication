@@ -251,6 +251,18 @@ class MainActivity : FlutterActivity() {
                     inBackground(result) { deleteResidualPaths(paths) }
                 }
                 "openAllFilesAccess" -> result.success(openAllFilesAccess())
+                "setDownloadSpeedLimit" -> {
+                    val kbps = call.argument<Number>("kbps")?.toInt() ?: 0
+                    chunkedDownloader.setSpeedLimitKbps(kbps)
+                    result.success(true)
+                }
+                "getDownloadSpeedLimit" -> result.success(chunkedDownloader.getSpeedLimitKbps())
+                "setDownloadWifiOnly" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    chunkedDownloader.setWifiOnly(enabled)
+                    result.success(true)
+                }
+                "getDownloadWifiOnly" -> result.success(chunkedDownloader.isWifiOnly())
                 "openExternalUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     result.success(
@@ -1490,6 +1502,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        DownloadForegroundService.actionListener = null
         pendingUninstall?.second?.success(false)
         pendingUninstall = null
         pendingMediaPermResult?.success(false)

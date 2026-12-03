@@ -68,6 +68,9 @@ class TelegramTdManager(private val context: Context) {
     @Volatile
     private var pendingReinit: Boolean = false
 
+    @Volatile
+    private var lastAutoFailoverMs: Long = 0L
+
     private val fileStates = ConcurrentHashMap<Int, TdApi.File>()
     private val exportedUris = ConcurrentHashMap<Int, String>()
     private val requestedNames = ConcurrentHashMap<Int, String>()
@@ -1117,6 +1120,18 @@ class TelegramTdManager(private val context: Context) {
             is TdApi.ConnectionStateConnecting -> "connecting"
             is TdApi.ConnectionStateWaitingForNetwork -> "waiting_network"
             else -> "connecting"
+        }
+        if (connectionState == "connecting_proxy") {
+            val now = System.currentTimeMillis()
+            if (now - lastAutoFailoverMs > 45_000L && loadProxyProfiles().size > 1) {
+                lastAutoFailoverMs = now
+                scope.launch {
+                    kotlinx.coroutines.delay(12_000L)
+                    if (connectionState == "connecting_proxy" || connectionState == "waiting_network") {
+                        runCatching { testAndSelectBestProxy() }
+                    }
+                }
+            }
         }
     }
 
