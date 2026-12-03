@@ -9,6 +9,11 @@ import '../download_task.dart';
 import '../hub_strings.dart';
 import 'telegram_td_panel.dart';
 
+const bool kMyketEdition = bool.fromEnvironment(
+  'MYKET_EDITION',
+  defaultValue: false,
+);
+
 /// ABDM / IDM / TDownloader inspired Download Manager with two separated views:
 /// 0) Direct Multi-Connection HTTP(S) Download Manager (1x..16x threads, categories,
 ///    rename, Start All / Pause All, multi-select batch, partial/full storage cleanup,
@@ -171,7 +176,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         host == 'telegram.me' ||
         host.endsWith('.telegram.me')) {
       if (!raw.contains('proxy?') && !raw.contains('socks?')) {
-        setState(() => _section = 1);
+        if (!kMyketEdition) {
+          setState(() => _section = 1);
+        }
         _showMessage(strings.downloadTelegramPostLink);
         return;
       }
@@ -772,29 +779,30 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: SegmentedButton<int>(
-                  segments: [
-                    ButtonSegment(
-                      value: 0,
-                      icon: const Icon(Icons.bolt_rounded, size: 18),
-                      label: Text(s.tr('Download Manager', 'دانلود منیجر')),
-                    ),
-                    ButtonSegment(
-                      value: 1,
-                      icon: const Icon(Icons.telegram, size: 18),
-                      label: Text(
-                        s.tr('Telegram Downloader', 'دانلودر تلگرام'),
+              if (!kMyketEdition)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: SegmentedButton<int>(
+                    segments: [
+                      ButtonSegment(
+                        value: 0,
+                        icon: const Icon(Icons.bolt_rounded, size: 18),
+                        label: Text(s.tr('Download Manager', 'دانلود منیجر')),
                       ),
-                    ),
-                  ],
-                  selected: {_section},
-                  onSelectionChanged: (v) => setState(() => _section = v.first),
+                      ButtonSegment(
+                        value: 1,
+                        icon: const Icon(Icons.telegram, size: 18),
+                        label: Text(
+                          s.tr('Telegram Downloader', 'دانلودر تلگرام'),
+                        ),
+                      ),
+                    ],
+                    selected: {_section},
+                    onSelectionChanged: (v) => setState(() => _section = v.first),
+                  ),
                 ),
-              ),
               Expanded(
-                child: _section == 1
+                child: (_section == 1 && !kMyketEdition)
                     ? SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
                         child: TelegramTdPanel(

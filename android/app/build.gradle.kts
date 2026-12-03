@@ -65,13 +65,23 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+        }
+        create("myket") {
+            dimension = "edition"
+        }
+    }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("io.github.tdlib-android:core:0.1.3")
-    implementation("io.github.tdlib-android:ktx:0.1.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    "fullImplementation"("io.github.tdlib-android:core:0.1.3")
+    "fullImplementation"("io.github.tdlib-android:ktx:0.1.3")
 }
 
 gradle.taskGraph.whenReady {

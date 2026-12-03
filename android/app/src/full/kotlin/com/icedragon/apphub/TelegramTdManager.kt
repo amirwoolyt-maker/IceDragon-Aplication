@@ -77,8 +77,13 @@ class TelegramTdManager(private val context: Context) {
     private val activeDownloadIds = ConcurrentHashMap.newKeySet<Int>()
     private val queuedDownloadIds = ArrayDeque<Int>()
     private val tgQueueLock = Any()
+    private val exportLock = Any()
     private val speedSamples = ConcurrentHashMap<Int, Pair<Long, Long>>()
     private val fileSpeedsBps = ConcurrentHashMap<Int, Long>()
+
+    init {
+        loadExportedUris()
+    }
 
     init {
         val (id, hash) = resolveCredentials()
@@ -924,20 +929,29 @@ class TelegramTdManager(private val context: Context) {
                     }
 
                     runCatching { c.send(TdApi.OpenChat(targetId)) }
-                    val history = runCatching {
-                        c.send(TdApi.GetChatHistory(targetId, 0L, 0, 50, false)) as? TdApi.Messages
-                    }.getOrElse { err ->
-                        val msg = err.message.orEmpty()
-                        if (msg.contains("Chat not found", ignoreCase = true) ||
-                            msg.contains("PEER_ID_INVALID", ignoreCase = true)
-                        ) {
-                            lastError = if (chatMode == "saved") "Saved Messages خالی است" else "BOT_CHAT_NOT_STARTED"
-                            return@withTimeout emptyList()
-                        }
-                        throw err
-                    } ?: return@withTimeout emptyList()
+                    val allMsgs = mutableListOf<TdApi.Message>()
+                    var fromId = 0L
+                    var page = 0
+                    while (page < 4 && allMsgs.size < 200) {
+                        page++
+                        val history = runCatching {
+                            c.send(TdApi.GetChatHistory(targetId, fromId, 0, 50, false)) as? TdApi.Messages
+                        }.getOrElse { err ->
+                            val msg = err.message.orEmpty()
+                            if (msg.contains("Chat not found", ignoreCase = true) ||
+                                msg.contains("PEER_ID_INVALID", ignoreCase = true)
+                            ) {
+                                lastError = if (chatMode == "saved") "Saved Messages خالی است" else "BOT_CHAT_NOT_STARTED"
+                                return@withTimeout emptyList()
+                            }
+                            throw err
+                        } ?: break
+                        if (history.messages.isEmpty()) break
+                        allMsgs.addAll(history.messages)
+                        fromId = history.messages.last().id
+                    }
 
-                    history.messages.mapNotNull { msg -> extractMediaItem(msg) }
+                    allMsgs.mapNotNull { msg -> extractMediaItem(msg) }
                 }
             }
         }.getOrElse {
@@ -1193,16 +1207,19 @@ class TelegramTdManager(private val context: Context) {
             activeDownloadIds.remove(file.id)
             fileSpeedsBps.remove(file.id)
             speedSamples.remove(file.id)
-            if (!exportedUris.containsKey(file.id)) {
-                val name = requestedNames[file.id] ?: File(file.local.path).name
-                runCatching {
-                    val uri = DownloadStorageHelper.exportFile(
-                        context = context,
-                        source = File(file.local.path),
-                        fileName = name,
-                        mime = DownloadStorageHelper.guessMime(name),
-                    )
-                    exportedUris[file.id] = uri
+            synchronized(exportLock) {
+                if (!exportedUris.containsKey(file.id)) {
+                    val name = requestedNames[file.id] ?: File(file.local.path).name
+                    runCatching {
+                        val uri = DownloadStorageHelper.exportFile(
+                            context = context,
+                            source = File(file.local.path),
+                            fileName = name,
+                            mime = DownloadStorageHelper.guessMime(name),
+                        )
+                        exportedUris[file.id] = uri
+                        saveExportedUris()
+                    }
                 }
             }
             dispatchNextTgDownload()
@@ -1325,6 +1342,26 @@ class TelegramTdManager(private val context: Context) {
             if (ch.code < 0x20 || ch in "\\/:*?\"<>|") '_' else ch
         }.joinToString("").trim().trim('.').ifBlank { "telegram_file" }
 
+    private fun loadExportedUris() {
+        val raw = prefs.getString(KEY_EXPORTED_URIS_JSON, null) ?: return
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        obj.keys().forEach { k ->
+            val id = k.toIntOrNull()
+            val v = obj.optString(k)
+            if (id != null && v.isNotBlank()) {
+                exportedUris[id] = v
+            }
+        }
+    }
+
+    private fun saveExportedUris() {
+        val obj = JSONObject()
+        exportedUris.forEach { (k, v) ->
+            if (v.isNotBlank()) obj.put(k.toString(), v)
+        }
+        prefs.edit().putString(KEY_EXPORTED_URIS_JSON, obj.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "icedragon_tdlib_prefs"
         private const val KEY_API_ID = "api_id"
@@ -1337,6 +1374,7 @@ class TelegramTdManager(private val context: Context) {
         private const val KEY_PROXY_SECRET = "proxy_secret"
         private const val KEY_PROXIES_JSON = "proxies_json"
         private const val KEY_PROXY_CHANNEL = "proxy_channel"
+        private const val KEY_EXPORTED_URIS_JSON = "exported_uris_json"
         private const val BOT_USERNAME = "Omnixapp_bot"
         private const val MAX_CONCURRENT_TG = 3
     }

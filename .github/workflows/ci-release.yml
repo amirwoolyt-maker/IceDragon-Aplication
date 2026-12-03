@@ -101,7 +101,7 @@ jobs:
       - name: Build debug APK (PR check)
         run: |
           flutter pub get
-          flutter build apk --debug
+          flutter build apk --debug --flavor full
 
   build-apk:
     needs: verify
@@ -138,16 +138,22 @@ jobs:
           set -euo pipefail
           flutter pub get
           mkdir -p out
-          if ! flutter build apk --release --split-per-abi --verbose > build_log.txt 2>&1; then
+          if ! flutter build apk --release --flavor full --split-per-abi --verbose > build_log.txt 2>&1; then
             tail -n 80 build_log.txt
             python3 -c "import pathlib; ls=[l.strip() for l in pathlib.Path('build_log.txt').read_text(errors='replace').splitlines() if l.strip()]; es=[l for l in ls if any(k in l.lower() for k in ('e:', 'error:', 'failure:', 'exception'))]; print('::error title=Gradle Build Error::' + ' | '.join((es[-10:] or ls[-15:])))"
             exit 1
           fi
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "out/IceDragon-AppHub-$abi.apk"
+            cp "build/app/outputs/flutter-apk/app-$abi-full-release.apk" "out/IceDragon-AppHub-$abi.apk"
           done
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk out/IceDragon-AppHub-universal.apk
+          flutter build apk --release --flavor full
+          cp build/app/outputs/flutter-apk/app-full-release.apk out/IceDragon-AppHub-universal.apk
+
+          # Myket Edition (zero Telegram / zero Proxy / zero VPN)
+          flutter build apk --release --flavor myket --dart-define=MYKET_EDITION=true --split-per-abi
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-myket-release.apk out/Omnix-Myket-arm64-v8a.apk
+          flutter build apk --release --flavor myket --dart-define=MYKET_EDITION=true
+          cp build/app/outputs/flutter-apk/app-myket-release.apk out/Omnix-Myket-universal.apk
 
       - name: Verify APK signatures & SHA-256 certificates
         shell: bash
@@ -162,7 +168,7 @@ jobs:
             exit 1
           fi
 
-          for apk in out/IceDragon-AppHub-arm64-v8a.apk out/IceDragon-AppHub-armeabi-v7a.apk out/IceDragon-AppHub-x86_64.apk out/IceDragon-AppHub-universal.apk; do
+          for apk in out/IceDragon-AppHub-arm64-v8a.apk out/IceDragon-AppHub-armeabi-v7a.apk out/IceDragon-AppHub-x86_64.apk out/IceDragon-AppHub-universal.apk out/Omnix-Myket-arm64-v8a.apk out/Omnix-Myket-universal.apk; do
             test -f "$apk"
             echo "=== Verifying $apk ==="
             cert_out="$("$apksigner_bin" verify --verbose --print-certs "$apk")"
@@ -205,6 +211,18 @@ jobs:
         with:
           name: Omnix-universal
           path: out/IceDragon-AppHub-universal.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnix-Myket-arm64-v8a
+          path: out/Omnix-Myket-arm64-v8a.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omnix-Myket-universal
+          path: out/Omnix-Myket-universal.apk
           if-no-files-found: error
 
   release:

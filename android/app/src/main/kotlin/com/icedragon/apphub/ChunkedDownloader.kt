@@ -1013,7 +1013,7 @@ class ChunkedDownloader(private val context: Context) {
     private fun persistTasks() {
         val arr = JSONArray()
         tasks.values.sortedBy { it.id }.forEach { arr.put(it.toJson()) }
-        prefs.edit().putString(TASKS_KEY, arr.toString()).apply()
+        prefs.edit().putString(TASKS_KEY, arr.toString()).commit()
     }
 
     private fun loadPersistedTasks() {
