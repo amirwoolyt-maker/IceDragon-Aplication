@@ -105,17 +105,17 @@ String normalizeDigits(String input) {
   return buf.toString();
 }
 
-/// Formats byte counts cleanly for storage and RAM UI.
+/// Formats byte counts cleanly for storage and RAM UI (decimal SI, matching Android Settings).
 String formatStorageBytes(int bytes) {
   if (bytes <= 0) return '0 B';
-  if (bytes >= 1 << 30) {
-    return '${(bytes / (1 << 30)).toStringAsFixed(2)} GB';
+  if (bytes >= 1000000000) {
+    return '${(bytes / 1000000000).toStringAsFixed(2)} GB';
   }
-  if (bytes >= 1 << 20) {
-    return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
+  if (bytes >= 1000000) {
+    return '${(bytes / 1000000).toStringAsFixed(1)} MB';
   }
-  if (bytes >= 1 << 10) {
-    return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
+  if (bytes >= 1000) {
+    return '${(bytes / 1000).toStringAsFixed(0)} KB';
   }
   return '$bytes B';
 }
@@ -397,7 +397,9 @@ class InstalledAppDetail {
   final List<String> permissions;
   final List<String> grantedPermissions;
 
-  int get totalBytes => apkBytes + dataBytes + cacheBytes;
+  // Android StorageStats.dataBytes already includes cacheBytes.
+  int get totalBytes =>
+      apkBytes + (dataBytes >= cacheBytes ? dataBytes : dataBytes + cacheBytes);
 
   List<String> get sensitivePermissions => [
     for (final p in permissions)

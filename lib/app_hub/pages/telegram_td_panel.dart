@@ -621,19 +621,30 @@ class TelegramTdPanel extends StatefulWidget {
 }
 
 class _TelegramTdPanelState extends State<TelegramTdPanel> {
-  static const List<({String code, String label})> _countryCodes = [
-    (code: '+98', label: '🇮🇷 +98'),
-    (code: '+971', label: '🇦🇪 +971'),
-    (code: '+90', label: '🇹🇷 +90'),
-    (code: '+49', label: '🇩🇪 +49'),
-    (code: '+1', label: '🇺🇸 +1'),
-    (code: '+44', label: '🇬🇧 +44'),
-    (code: '+33', label: '🇫🇷 +33'),
-    (code: '+7', label: '🇷🇺 +7'),
-    (code: '+31', label: '🇳🇱 +31'),
-    (code: '+964', label: '🇮🇶 +964'),
-    (code: '+93', label: '🇦🇫 +93'),
-    (code: 'custom', label: '🌐 +…'),
+  static const List<({String code, String flag, String fa, String en})>
+  _countryCodes = [
+    (code: '+98', flag: '🇮🇷', fa: 'ایران', en: 'Iran'),
+    (code: '+971', flag: '🇦🇪', fa: 'امارات', en: 'UAE'),
+    (code: '+90', flag: '🇹🇷', fa: 'ترکیه', en: 'Turkey'),
+    (code: '+49', flag: '🇩🇪', fa: 'آلمان', en: 'Germany'),
+    (code: '+1', flag: '🇺🇸', fa: 'آمریکا', en: 'USA'),
+    (code: '+44', flag: '🇬🇧', fa: 'انگلیس', en: 'UK'),
+    (code: '+33', flag: '🇫🇷', fa: 'فرانسه', en: 'France'),
+    (code: '+7', flag: '🇷🇺', fa: 'روسیه', en: 'Russia'),
+    (code: '+31', flag: '🇳🇱', fa: 'هلند', en: 'Netherlands'),
+    (code: '+964', flag: '🇮🇶', fa: 'عراق', en: 'Iraq'),
+    (code: '+93', flag: '🇦🇫', fa: 'افغانستان', en: 'Afghanistan'),
+    (code: '+1', flag: '🇨🇦', fa: 'کانادا', en: 'Canada'),
+    (code: '+61', flag: '🇦🇺', fa: 'استرالیا', en: 'Australia'),
+    (code: '+966', flag: '🇸🇦', fa: 'عربستان', en: 'Saudi Arabia'),
+    (code: '+46', flag: '🇸🇪', fa: 'سوئد', en: 'Sweden'),
+    (code: '+41', flag: '🇨🇭', fa: 'سوئیس', en: 'Switzerland'),
+    (code: '+39', flag: '🇮🇹', fa: 'ایتالیا', en: 'Italy'),
+    (code: '+34', flag: '🇪🇸', fa: 'اسپانیا', en: 'Spain'),
+    (code: '+81', flag: '🇯🇵', fa: 'ژاپن', en: 'Japan'),
+    (code: '+82', flag: '🇰🇷', fa: 'کره جنوبی', en: 'South Korea'),
+    (code: '+91', flag: '🇮🇳', fa: 'هند', en: 'India'),
+    (code: 'custom', flag: '🌐', fa: 'کد دلخواه', en: 'Custom Code'),
   ];
 
   final _apiIdController = TextEditingController();
@@ -642,6 +653,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   final _codeController = TextEditingController();
   final _passwordController = TextEditingController();
   String _selectedCountryCode = '+98';
+  String _selectedCountryFlag = '🇮🇷';
 
   final Map<int, (int, DateTime)> _speedSamples = {};
   final Map<int, int> _speeds = {};
@@ -764,14 +776,164 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     for (final item in list) {
       final id = (item['fileId'] as num?)?.toInt() ?? 0;
       final done = (item['downloadedBytes'] as num?)?.toInt() ?? 0;
+      final nativeSpeed = (item['speedBps'] as num?)?.toInt() ?? 0;
+      if (nativeSpeed > 0) {
+        _speeds[id] = nativeSpeed;
+        _speedSamples[id] = (done, now);
+        continue;
+      }
       final old = _speedSamples[id];
-      if (old != null && done >= old.$1) {
+      if (old != null && done > old.$1) {
         final secs = now.difference(old.$2).inMilliseconds / 1000.0;
         if (secs > 0.25) {
           _speeds[id] = ((done - old.$1) / secs).round();
         }
+      } else if (item['isDownloading'] != true) {
+        _speeds[id] = 0;
       }
       _speedSamples[id] = (done, now);
+    }
+  }
+
+  String _tgEtaText(int speedBps, int remainingBytes) {
+    if (speedBps <= 0 || remainingBytes <= 0) return '';
+    final secs = (remainingBytes / speedBps).round();
+    if (secs < 60) return '${secs}s';
+    final mins = secs ~/ 60;
+    final remSecs = secs % 60;
+    if (mins < 60) return '${mins}m ${remSecs}s';
+    final hrs = mins ~/ 60;
+    final remMins = mins % 60;
+    return '${hrs}h ${remMins}m';
+  }
+
+  Future<void> _pickCountryCode(HubStrings s) async {
+    String query = '';
+    final picked = await showModalBottomSheet<({String code, String flag})>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final q = query.trim().toLowerCase();
+            final filtered = _countryCodes.where((c) {
+              if (q.isEmpty) return true;
+              return c.fa.toLowerCase().contains(q) ||
+                  c.en.toLowerCase().contains(q) ||
+                  c.code.toLowerCase().contains(q);
+            }).toList();
+            return Container(
+              height: MediaQuery.of(ctx).size.height * 0.65,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  Text(
+                    s.tr('Select Country Code', 'انتخاب کد کشور'),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    autofocus: false,
+                    onChanged: (v) => setSheetState(() => query = v),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      hintText: s.tr(
+                        'Search country or +code…',
+                        'جستجوی نام کشور یا کد (مثلاً ایران یا 98)…',
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) =>
+                          const Divider(height: 1, thickness: 0.4),
+                      itemBuilder: (ctx, i) {
+                        final item = filtered[i];
+                        final isSelected =
+                            item.code == _selectedCountryCode &&
+                            item.flag == _selectedCountryFlag;
+                        return ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          selected: isSelected,
+                          leading: Text(
+                            item.flag,
+                            style: const TextStyle(fontSize: 22),
+                          ),
+                          title: Text(
+                            s.isFa ? item.fa : item.en,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            s.isFa ? item.en : item.fa,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: DarkGlassPalette.cyan.withValues(
+                                alpha: isSelected ? 0.25 : 0.12,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              item.code == 'custom' ? '+…' : item.code,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: DarkGlassPalette.cyan,
+                              ),
+                            ),
+                          ),
+                          onTap: () => Navigator.of(ctx).pop((
+                            code: item.code,
+                            flag: item.flag,
+                          )),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedCountryCode = picked.code;
+        _selectedCountryFlag = picked.flag;
+      });
     }
   }
 
@@ -1238,45 +1400,42 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
             Directionality(
               textDirection: TextDirection.ltr,
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 118,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _selectedCountryCode,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: s.tr('Code', 'کد کشور'),
-                        filled: true,
-                        fillColor:
-                            theme.colorScheme.surface.withValues(alpha: 0.35),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 15,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _busy ? null : () => _pickCountryCode(s),
+                    child: Container(
+                      height: 54,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: DarkGlassPalette.cyan.withValues(alpha: 0.35),
                         ),
                       ),
-                      items: _countryCodes
-                          .map(
-                            (c) => DropdownMenuItem<String>(
-                              value: c.code,
-                              child: Text(
-                                c.label,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _selectedCountryFlag,
+                            style: const TextStyle(fontSize: 18),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _selectedCountryCode == 'custom'
+                                ? '+…'
+                                : _selectedCountryCode,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
                             ),
-                          )
-                          .toList(),
-                      onChanged: _busy
-                          ? null
-                          : (val) {
-                              if (val != null) {
-                                setState(() => _selectedCountryCode = val);
-                              }
-                            },
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -1799,10 +1958,13 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     final size = (item['sizeBytes'] as num?)?.toInt() ?? 0;
     final done = (item['downloadedBytes'] as num?)?.toInt() ?? 0;
     final downloading = item['isDownloading'] == true;
+    final queued = item['isQueued'] == true;
     final completed = item['isCompleted'] == true;
     final localUri = '${item['localUri'] ?? ''}';
     final localPath = '${item['localPath'] ?? ''}';
     final speed = _speeds[fileId] ?? 0;
+    final eta = downloading ? _tgEtaText(speed, size - done) : '';
+    final pct = size > 0 ? ((done * 100) / size).clamp(0, 100).round() : 0;
     final progress = size > 0 ? (done / size).clamp(0.0, 1.0) : null;
     final selected = _selectedIds.contains(fileId);
 
@@ -1876,9 +2038,16 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                               text: _categoryLabel(s, category),
                               color: DarkGlassPalette.purple,
                             ),
+                            if (queued)
+                              IcePillBadge(
+                                text: s.tr('Queued', 'در صف'),
+                                color: DarkGlassPalette.amber,
+                              ),
                             Text(
                               '${widget.formatBytes(done)} / ${widget.formatBytes(size)}'
-                              '${downloading && speed > 0 ? ' · ${widget.formatBytes(speed)}/s' : ''}',
+                              '${downloading ? ' ($pct%)' : ''}'
+                              '${downloading && speed > 0 ? ' · ⚡ ${widget.formatBytes(speed)}/s' : ''}'
+                              '${eta.isNotEmpty ? ' · ⏱ $eta' : ''}',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),

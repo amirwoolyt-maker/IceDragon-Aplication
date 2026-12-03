@@ -134,6 +134,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       _showMessage(strings.downloadInvalidUrl);
       return;
     }
+    if (urlOverride == null) {
+      final multiUrls = _extractAllUrls(raw);
+      if (multiUrls.length >= 2) {
+        await _showBatchLinksDialog(strings, multiUrls);
+        return;
+      }
+    }
     if (!raw.contains('://') && raw.contains('.')) {
       raw = 'https://$raw';
     }
@@ -181,7 +188,137 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty || !mounted) return;
+    final urls = _extractAllUrls(text);
+    if (urls.length >= 2) {
+      _urlController.text = text;
+      await _showBatchLinksDialog(HubStrings.of(context), urls);
+      return;
+    }
     _urlController.text = _extractFirstUrl(text) ?? text;
+  }
+
+  Future<void> _showBatchLinksDialog(HubStrings s, List<String> urls) async {
+    final selected = List<bool>.filled(urls.length, true);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final count = selected.where((v) => v).length;
+          return AlertDialog(
+            title: Text(
+              s.tr(
+                '${urls.length} Download Links Detected',
+                '${urls.length} فایل شناسایی شد — دانلود شوند؟',
+              ),
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        s.tr(
+                          '$count of ${urls.length} selected',
+                          '$count از ${urls.length} انتخاب شده',
+                        ),
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                      TextButton(
+                        onPressed: () => setDlgState(() {
+                          final allOn = selected.every((v) => v);
+                          for (var i = 0; i < selected.length; i++) {
+                            selected[i] = !allOn;
+                          }
+                        }),
+                        child: Text(
+                          selected.every((v) => v)
+                              ? s.clearSelection
+                              : s.selectAll,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: urls.length,
+                      itemBuilder: (ctx, i) {
+                        final u = Uri.tryParse(urls[i]);
+                        final segs = u?.pathSegments ?? const <String>[];
+                        final name = segs.isNotEmpty && segs.last.isNotEmpty
+                            ? Uri.decodeComponent(segs.last)
+                            : (u?.host ?? urls[i]);
+                        return CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: selected[i],
+                          onChanged: (v) =>
+                              setDlgState(() => selected[i] = v ?? false),
+                          title: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            u?.host ?? urls[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(s.tr('No', 'خیر')),
+              ),
+              FilledButton.icon(
+                onPressed: count == 0
+                    ? null
+                    : () => Navigator.of(ctx).pop(true),
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: Text(
+                  s.tr('Yes, Download ($count)', 'بله، دانلود ($count)'),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _adding = true);
+    var added = 0;
+    for (var i = 0; i < urls.length; i++) {
+      if (!selected[i]) continue;
+      final id = await AppHubPlatformChannel.enqueueDownload(
+        urls[i],
+        category: _selectedNewCategory,
+      );
+      if (id != null) added++;
+    }
+    if (!mounted) return;
+    setState(() => _adding = false);
+    if (added > 0) {
+      _urlController.clear();
+      _nameController.clear();
+      _showMessage(
+        s.tr(
+          'Queued $added files (3 concurrent)',
+          '$added فایل به صف اضافه شد (۳ دانلود همزمان)',
+        ),
+      );
+      await _refresh(silent: true);
+    }
   }
 
   Future<void> _promptRenameTask(HubDownloadTask task) async {
@@ -906,6 +1043,22 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     return '${minutes}m ${secs}s';
   }
 
+  static List<String> _extractAllUrls(String text) {
+    final matches = RegExp(
+      r'https?://[^\s<>"\x27()\[\]]+',
+      caseSensitive: false,
+    ).allMatches(text);
+    final seen = <String>{};
+    final out = <String>[];
+    for (final m in matches) {
+      final cleaned = m.group(0)!.replaceAll(RegExp(r'[.,;]+$'), '');
+      if (cleaned.isNotEmpty && seen.add(cleaned)) {
+        out.add(cleaned);
+      }
+    }
+    return out;
+  }
+
   static String? _extractFirstUrl(String text) {
     final match = RegExp(
       r'https?://[^\s<>"\x27()]+',
@@ -919,11 +1072,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     const units = ['B', 'KB', 'MB', 'GB'];
     var value = bytes.toDouble();
     var idx = 0;
-    while (value >= 1024 && idx < units.length - 1) {
-      value /= 1024;
+    while (value >= 1000 && idx < units.length - 1) {
+      value /= 1000;
       idx++;
     }
-    return '${value.toStringAsFixed(idx == 0 ? 0 : 1)} ${units[idx]}';
+    return '${value.toStringAsFixed(idx == 0 ? 0 : (idx >= 3 ? 2 : 1))} ${units[idx]}';
   }
 }
 
@@ -1222,9 +1375,9 @@ class _DownloadTile extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '$statusText · ${formatBytes(task.downloadedBytes)}'
-                    '${task.totalBytes > 0 ? ' / ${formatBytes(task.totalBytes)}' : ''}'
-                    '${speedBytesPerSecond > 0 ? ' · ${formatBytes(speedBytesPerSecond)}/s' : ''}'
-                    '${etaText.isNotEmpty ? ' · $etaText' : ''}',
+                    '${task.totalBytes > 0 ? ' / ${formatBytes(task.totalBytes)} (${((task.progress ?? 0) * 100).round()}%)' : ''}'
+                    '${speedBytesPerSecond > 0 ? ' · ⚡ ${formatBytes(speedBytesPerSecond)}/s' : ''}'
+                    '${etaText.isNotEmpty ? ' · ⏱ $etaText' : ''}',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

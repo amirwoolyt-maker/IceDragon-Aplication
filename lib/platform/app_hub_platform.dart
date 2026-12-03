@@ -794,6 +794,54 @@ class AppHubPlatformChannel {
     }
   }
 
+  static Future<Map<String, dynamic>> findResidualFiles({
+    List<String> packages = const [],
+    List<String> labels = const [],
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('findResidualFiles', {
+        'packages': packages,
+        'labels': labels,
+      });
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<Map<String, dynamic>> deleteResidualPaths(
+    List<String> paths,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('deleteResidualPaths', {
+        'paths': paths,
+      });
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<bool> openAllFilesAccess() async {
+    try {
+      return await _channel.invokeMethod<bool>('openAllFilesAccess') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static Future<bool> openExternalUrl(String url) async {
     try {
       return await _channel.invokeMethod<bool>('openExternalUrl', {

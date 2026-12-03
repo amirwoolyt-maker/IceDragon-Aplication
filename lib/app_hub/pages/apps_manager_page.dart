@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../hub_controller.dart';
 import '../hub_models.dart';
@@ -110,13 +111,17 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
   ) async {
     final targets = [
       for (final a in visible)
-        if (_selected.contains(a.package) && !a.system) a.package,
+        if (_selected.contains(a.package) && !a.system) a,
     ];
-    var removedCount = 0;
-    for (final pkg in targets) {
+    final removedPkgs = <String>[];
+    final removedLabels = <String>[];
+    for (final app in targets) {
       if (!mounted) return;
-      final removed = await widget.hub.platform.uninstallApp(pkg);
-      if (removed) removedCount++;
+      final removed = await widget.hub.platform.uninstallApp(app.package);
+      if (removed) {
+        removedPkgs.add(app.package);
+        removedLabels.add(app.label);
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -131,14 +136,183 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
-            removedCount == 0
+            removedPkgs.isEmpty
                 ? s.uninstallCanceled
-                : s.uninstallBatchResult(removedCount, targets.length),
+                : s.uninstallBatchResult(removedPkgs.length, targets.length),
           ),
           behavior: SnackBarBehavior.floating,
         ),
       );
+      if (removedPkgs.isNotEmpty) {
+        await _checkAndCleanResiduals(
+          s,
+          packages: removedPkgs,
+          labels: removedLabels,
+        );
+      }
     }
+  }
+
+  Future<void> _checkAndCleanResiduals(
+    HubStrings s, {
+    List<String> packages = const [],
+    List<String> labels = const [],
+    bool showEmptyMessage = false,
+  }) async {
+    final res = await AppHubPlatformChannel.findResidualFiles(
+      packages: packages,
+      labels: labels,
+    );
+    if (!mounted) return;
+    final rawItems = (res['items'] as List<Object?>?) ?? const [];
+    final items = rawItems.whereType<Map<Object?, Object?>>().toList();
+    final hasAllFiles = res['hasAllFilesAccess'] == true;
+    if (items.isEmpty) {
+      if (showEmptyMessage) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              s.tr(
+                'No leftover cache or residual folders found.',
+                'فایل یا کش باقی‌مانده‌ای از برنامه‌های حذف‌شده پیدا نشد.',
+              ),
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    final selectedPaths = <String>{
+      for (final item in items)
+        if ('${item['path'] ?? ''}'.isNotEmpty) '${item['path']}',
+    };
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final totalSelectedBytes = items
+              .where((i) => selectedPaths.contains('${i['path'] ?? ''}'))
+              .fold<int>(
+                0,
+                (sum, i) => sum + ((i['sizeBytes'] as num?)?.toInt() ?? 0),
+              );
+          return AlertDialog(
+            title: Text(
+              s.tr(
+                'Leftover Cache & Residual Files (${items.length})',
+                'فایل‌ها و کش‌های باقی‌مانده (${items.length})',
+              ),
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!hasAllFiles)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await AppHubPlatformChannel.openAllFilesAccess();
+                          },
+                          icon: const Icon(Icons.folder_open_rounded, size: 17),
+                          label: Text(
+                            s.tr(
+                              'Grant All Files Access to auto-delete',
+                              'برای حذف خودکار مجوز دسترسی به فایل‌ها را بدهید',
+                            ),
+                          ),
+                        ),
+                      ),
+                    for (final item in items) ...[
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: selectedPaths.contains('${item['path'] ?? ''}'),
+                        onChanged: (v) => setDlgState(() {
+                          final p = '${item['path'] ?? ''}';
+                          if (v == true) {
+                            selectedPaths.add(p);
+                          } else {
+                            selectedPaths.remove(p);
+                          }
+                        }),
+                        title: Text(
+                          '${item['area'] ?? ''}/${item['name'] ?? ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${formatStorageBytes((item['sizeBytes'] as num?)?.toInt() ?? 0)} · ${item['path'] ?? ''}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(s.cancel),
+              ),
+              FilledButton.icon(
+                onPressed: selectedPaths.isEmpty
+                    ? null
+                    : () async {
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        final resDel =
+                            await AppHubPlatformChannel.deleteResidualPaths(
+                              selectedPaths.toList(),
+                            );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        final delCount =
+                            (resDel['deletedCount'] as num?)?.toInt() ?? 0;
+                        final freed =
+                            (resDel['freedBytes'] as num?)?.toInt() ?? 0;
+                        final failed =
+                            (resDel['failedPaths'] as List<Object?>?)?.length ??
+                            0;
+                        messenger?.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              failed > 0 && delCount == 0
+                                  ? s.tr(
+                                      'Android blocked direct deletion — grant All Files Access or delete listed paths manually.',
+                                      'اندروید اجازه حذف مستقیم نداد؛ دسترسی فایل‌ها را بدهید یا مسیرهای نمایش‌داده‌شده را دستی پاک کنید.',
+                                    )
+                                  : s.tr(
+                                      'Cleaned $delCount residual folders (${formatStorageBytes(freed)})',
+                                      '$delCount پوشه باقی‌مانده پاک شد (${formatStorageBytes(freed)})',
+                                    ),
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      },
+                icon: const Icon(Icons.cleaning_services_rounded, size: 17),
+                label: Text(
+                  s.tr(
+                    'Clean (${formatStorageBytes(totalSelectedBytes)})',
+                    'پاکسازی (${formatStorageBytes(totalSelectedBytes)})',
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _compareSelected(HubStrings s, List<InstalledAppDetail> visible) {
@@ -324,6 +498,8 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                         builder: (_) => StorageCleanerPage(hub: hub),
                       ),
                     );
+                  } else if (value == 'residuals') {
+                    await _checkAndCleanResiduals(s, showEmptyMessage: true);
                   } else if (value == 'categorize' && !hub.categorizing) {
                     final count = await hub.autoCategorizeFromStores(
                       hl: s.isFa ? 'fa' : 'en',
@@ -373,6 +549,23 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                             size: 17,
                             color: DarkGlassPalette.mint,
                           ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'residuals',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cleaning_services_rounded, size: 19),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            s.tr(
+                              'Clean Leftover Files',
+                              'پاکسازی باقی‌مانده برنامه‌ها',
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -808,6 +1001,13 @@ class _AppsManagerPageState extends State<AppsManagerPage> {
                                       if (context.mounted) {
                                         if (removed) {
                                           await hub.refreshInstalledApps();
+                                          if (context.mounted) {
+                                            await _checkAndCleanResiduals(
+                                              s,
+                                              packages: [app.package],
+                                              labels: [app.label],
+                                            );
+                                          }
                                         } else {
                                           ScaffoldMessenger.maybeOf(
                                             context,

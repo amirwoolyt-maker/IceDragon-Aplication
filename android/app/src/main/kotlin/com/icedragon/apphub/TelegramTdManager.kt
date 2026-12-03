@@ -72,6 +72,10 @@ class TelegramTdManager(private val context: Context) {
     private val exportedUris = ConcurrentHashMap<Int, String>()
     private val requestedNames = ConcurrentHashMap<Int, String>()
     private val activeDownloadIds = ConcurrentHashMap.newKeySet<Int>()
+    private val queuedDownloadIds = ArrayDeque<Int>()
+    private val tgQueueLock = Any()
+    private val speedSamples = ConcurrentHashMap<Int, Pair<Long, Long>>()
+    private val fileSpeedsBps = ConcurrentHashMap<Int, Long>()
 
     init {
         val (id, hash) = resolveCredentials()
@@ -269,6 +273,9 @@ class TelegramTdManager(private val context: Context) {
         exportedUris.clear()
         requestedNames.clear()
         activeDownloadIds.clear()
+        synchronized(tgQueueLock) { queuedDownloadIds.clear() }
+        speedSamples.clear()
+        fileSpeedsBps.clear()
         DownloadForegroundService.updateSource(context, "tg", 0)
         if (c != null) {
             pendingReinit = true
@@ -499,23 +506,36 @@ class TelegramTdManager(private val context: Context) {
 
         val foundLinks = LinkedHashSet<String>()
         val c = client
+        var tdTried = false
+        var httpTriedOk = false
         if (c != null && authState == "ready") {
+            tdTried = true
             runCatching {
                 runBlocking(Dispatchers.IO) {
-                    withTimeout(10_000L) {
+                    withTimeout(15_000L) {
                         val chat = c.send(TdApi.SearchPublicChat(username)) as? TdApi.Chat
                         if (chat != null) {
-                            val history = c.send(
-                                TdApi.GetChatHistory(chat.id, 0L, 0, 40, false),
-                            ) as? TdApi.Messages
-                            history?.messages?.forEach { msg ->
-                                val mt = msg.content as? TdApi.MessageText ?: return@forEach
-                                extractProxyLinksFromText(mt.text.text, foundLinks)
-                                mt.text.entities?.forEach { entity ->
-                                    val urlEntity = entity.type as? TdApi.TextEntityTypeTextUrl
-                                    if (urlEntity != null) {
-                                        extractProxyLinksFromText(urlEntity.url, foundLinks)
-                                    }
+                            runCatching { c.send(TdApi.OpenChat(chat.id)) }
+                            var fromId = 0L
+                            var attempts = 0
+                            var totalMsgs = 0
+                            while (attempts < 4 && totalMsgs < 50 && foundLinks.size < 25) {
+                                attempts++
+                                val history = c.send(
+                                    TdApi.GetChatHistory(chat.id, fromId, 0, 30, false),
+                                ) as? TdApi.Messages ?: break
+                                val msgs = history.messages
+                                if (msgs.isEmpty()) {
+                                    kotlinx.coroutines.delay(350L)
+                                    continue
+                                }
+                                totalMsgs += msgs.size
+                                msgs.forEach { msg ->
+                                    scanTdMessageForProxies(msg, foundLinks)
+                                }
+                                fromId = msgs.last().id
+                                if (msgs.size <= 2 && attempts == 1) {
+                                    kotlinx.coroutines.delay(400L)
                                 }
                             }
                         }
@@ -534,11 +554,18 @@ class TelegramTdManager(private val context: Context) {
                         "User-Agent",
                         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
                     )
+                    setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                 }
                 val code = conn.responseCode
                 if (code in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    extractProxyLinksFromText(body.replace("&amp;", "&"), foundLinks)
+                    httpTriedOk = true
+                    val rawBody = conn.inputStream.bufferedReader().use { it.readText() }
+                    val decoded = rawBody
+                        .replace("&amp;", "&")
+                        .replace("&#38;", "&")
+                        .replace("\\u0026", "&")
+                        .replace("&quot;", "\"")
+                    extractProxyLinksFromText(decoded, foundLinks)
                 }
                 conn.disconnect()
             }
@@ -546,8 +573,14 @@ class TelegramTdManager(private val context: Context) {
 
         val candidates = foundLinks.take(25)
         if (candidates.isEmpty()) {
+            val hintMsg = when {
+                !tdTried && !httpTriedOk ->
+                    "دسترسی به t.me/s/$username بدون VPN مسدود است یا اینترنت قطع است. یک‌بار با VPN تست کنید یا ابتدا وارد تلگرام شوید."
+                else ->
+                    "پروکسی‌ای در پیام‌های اخیر کانال @$username پیدا نشد. کانال دیگری (مثل @ProxyMTProto) را امتحان کنید."
+            }
             return mapOf(
-                "error" to "پروکسی‌ای در کانال @$username پیدا نشد (اگر دسترسی مستقیم بسته است، یک‌بار با VPN یا پس از ورود امتحان کنید)",
+                "error" to hintMsg,
                 "channel" to username,
                 "fetchedCount" to 0,
                 "proxies" to listProxies(),
@@ -602,10 +635,39 @@ class TelegramTdManager(private val context: Context) {
         return s.filter { it.isLetterOrDigit() || it == '_' }
     }
 
+    private fun scanTdMessageForProxies(msg: TdApi.Message, out: MutableSet<String>) {
+        val formatted: TdApi.FormattedText? = when (val content = msg.content) {
+            is TdApi.MessageText -> content.text
+            is TdApi.MessagePhoto -> content.caption
+            is TdApi.MessageVideo -> content.caption
+            is TdApi.MessageDocument -> content.caption
+            is TdApi.MessageAnimation -> content.caption
+            else -> null
+        }
+        if (formatted != null) {
+            extractProxyLinksFromText(formatted.text, out)
+            formatted.entities?.forEach { entity ->
+                val urlEntity = entity.type as? TdApi.TextEntityTypeTextUrl
+                if (urlEntity != null) {
+                    extractProxyLinksFromText(urlEntity.url, out)
+                }
+            }
+        }
+        val kb = msg.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard
+        kb?.rows?.forEach { row ->
+            row.forEach { btn ->
+                val urlBtn = btn.type as? TdApi.InlineKeyboardButtonTypeUrl
+                if (urlBtn != null) {
+                    extractProxyLinksFromText(urlBtn.url, out)
+                }
+            }
+        }
+    }
+
     private fun extractProxyLinksFromText(raw: String, out: MutableSet<String>) {
         if (raw.isBlank()) return
         val regex = Regex(
-            """(?:https?://)?(?:t\.me|telegram\.me)/(?:proxy|socks)\?[^\s"'<>()]+|tg://(?:proxy|socks)\?[^\s"'<>()]+|(?:socks5?|https?)://[^\s"'<>()]+""",
+            """(?:https?://)?(?:t\.me|telegram\.me)/(?:proxy|socks)\?[^\s"'<>()]+|tg:(?://)?(?:proxy|socks)\?[^\s"'<>()]+|(?:socks5?|https?)://[^\s"'<>()]+""",
             RegexOption.IGNORE_CASE,
         )
         regex.findAll(raw).forEach { match ->
@@ -646,12 +708,14 @@ class TelegramTdManager(private val context: Context) {
         if (text.isBlank()) return null
 
         if (text.contains("server=", ignoreCase = true) && text.contains("port=", ignoreCase = true)) {
-            val normalizedUri = if (text.startsWith("t.me/", ignoreCase = true) ||
-                text.startsWith("telegram.me/", ignoreCase = true)
-            ) {
-                "https://$text"
-            } else {
-                text
+            val normalizedUri = when {
+                text.startsWith("t.me/", ignoreCase = true) ||
+                    text.startsWith("telegram.me/", ignoreCase = true) -> "https://$text"
+                text.startsWith("tg:proxy", ignoreCase = true) ->
+                    "tg://proxy${text.substring(8)}"
+                text.startsWith("tg:socks", ignoreCase = true) ->
+                    "tg://socks${text.substring(8)}"
+                else -> text
             }
             val uri = runCatching { Uri.parse(normalizedUri) }.getOrNull() ?: return null
             val server = uri.getQueryParameter("server")?.trim().orEmpty()
@@ -893,9 +957,30 @@ class TelegramTdManager(private val context: Context) {
             requestedNames[fileId] = cleanCustom
         }
         exportedUris.remove(fileId)
-        activeDownloadIds.add(fileId)
 
-        // Start TDLib DownloadFile immediately at priority = 32 so isDownloading flips synchronously.
+        val shouldStartNow: Boolean
+        synchronized(tgQueueLock) {
+            if (activeDownloadIds.contains(fileId)) return true
+            if (activeDownloadIds.size < MAX_CONCURRENT_TG) {
+                activeDownloadIds.add(fileId)
+                queuedDownloadIds.remove(fileId)
+                shouldStartNow = true
+            } else {
+                if (!queuedDownloadIds.contains(fileId)) {
+                    queuedDownloadIds.addLast(fileId)
+                }
+                shouldStartNow = false
+            }
+        }
+        if (!shouldStartNow) {
+            syncForegroundService()
+            return true
+        }
+        return startTdDownloadNow(c, fileId)
+    }
+
+    private fun startTdDownloadNow(c: TdClient, fileId: Int): Boolean {
+        // Start TDLib DownloadFile immediately at priority = 32 so up to 3 files run concurrently.
         val started = runCatching {
             runBlocking(Dispatchers.IO) {
                 withTimeout(4_000L) {
@@ -911,7 +996,9 @@ class TelegramTdManager(private val context: Context) {
                     if (f != null) handleFileUpdate(f)
                 }.onFailure { err ->
                     activeDownloadIds.remove(fileId)
+                    fileSpeedsBps.remove(fileId)
                     lastError = err.message ?: "دانلود تلگرام ناموفق بود"
+                    dispatchNextTgDownload()
                 }
             }
             true
@@ -927,11 +1014,31 @@ class TelegramTdManager(private val context: Context) {
         return started
     }
 
+    private fun dispatchNextTgDownload() {
+        val c = client ?: return
+        val nextIds = mutableListOf<Int>()
+        synchronized(tgQueueLock) {
+            while (activeDownloadIds.size < MAX_CONCURRENT_TG && queuedDownloadIds.isNotEmpty()) {
+                val nextId = queuedDownloadIds.removeFirst()
+                if (activeDownloadIds.add(nextId)) {
+                    nextIds.add(nextId)
+                }
+            }
+        }
+        for (id in nextIds) {
+            scope.launch { startTdDownloadNow(c, id) }
+        }
+    }
+
     fun cancelDownload(fileId: Int): Boolean {
         val c = client ?: return false
         activeDownloadIds.remove(fileId)
+        synchronized(tgQueueLock) { queuedDownloadIds.remove(fileId) }
+        fileSpeedsBps.remove(fileId)
+        speedSamples.remove(fileId)
         scope.launch {
             runCatching { c.send(TdApi.CancelDownloadFile(fileId, false)) }
+            dispatchNextTgDownload()
             syncForegroundService()
         }
         return true
@@ -1065,8 +1172,12 @@ class TelegramTdManager(private val context: Context) {
 
     private fun handleFileUpdate(file: TdApi.File) {
         fileStates[file.id] = file
+        val nowMs = System.currentTimeMillis()
+        val done = file.local.downloadedSize
         if (file.local.isDownloadingCompleted && file.local.path.isNotBlank()) {
             activeDownloadIds.remove(file.id)
+            fileSpeedsBps.remove(file.id)
+            speedSamples.remove(file.id)
             if (!exportedUris.containsKey(file.id)) {
                 val name = requestedNames[file.id] ?: File(file.local.path).name
                 runCatching {
@@ -1079,8 +1190,27 @@ class TelegramTdManager(private val context: Context) {
                     exportedUris[file.id] = uri
                 }
             }
+            dispatchNextTgDownload()
         } else if (file.local.isDownloadingActive) {
             activeDownloadIds.add(file.id)
+            val prev = speedSamples[file.id]
+            if (prev == null) {
+                speedSamples[file.id] = done to nowMs
+            } else {
+                val dtMs = nowMs - prev.second
+                if (dtMs >= 450L) {
+                    val delta = (done - prev.first).coerceAtLeast(0L)
+                    val instantBps = (delta * 1000L) / dtMs
+                    val oldSpeed = fileSpeedsBps[file.id] ?: instantBps
+                    val smoothed = if (oldSpeed > 0L && instantBps > 0L) {
+                        ((oldSpeed * 4L) + (instantBps * 6L)) / 10L
+                    } else {
+                        instantBps
+                    }
+                    fileSpeedsBps[file.id] = smoothed
+                    speedSamples[file.id] = done to nowMs
+                }
+            }
         }
         syncForegroundService()
     }
@@ -1147,6 +1277,8 @@ class TelegramTdManager(private val context: Context) {
         val expected = liveFile.expectedSize.coerceAtLeast(liveFile.size).coerceAtLeast(0L)
         val isDownloadingNow = liveFile.local.isDownloadingActive ||
             (activeDownloadIds.contains(liveFile.id) && !liveFile.local.isDownloadingCompleted)
+        val isQueuedNow = !isDownloadingNow && !liveFile.local.isDownloadingCompleted &&
+            synchronized(tgQueueLock) { queuedDownloadIds.contains(liveFile.id) }
         return mapOf(
             "messageId" to msg.id,
             "fileId" to liveFile.id,
@@ -1155,7 +1287,9 @@ class TelegramTdManager(private val context: Context) {
             "category" to DownloadStorageHelper.autoCategory(cleanName),
             "sizeBytes" to expected,
             "downloadedBytes" to liveFile.local.downloadedSize,
+            "speedBps" to (if (isDownloadingNow) (fileSpeedsBps[liveFile.id] ?: 0L) else 0L),
             "isDownloading" to isDownloadingNow,
+            "isQueued" to isQueuedNow,
             "isCompleted" to liveFile.local.isDownloadingCompleted,
             "localPath" to liveFile.local.path,
             "localUri" to (exportedUris[liveFile.id] ?: ""),
@@ -1189,5 +1323,6 @@ class TelegramTdManager(private val context: Context) {
         private const val KEY_PROXIES_JSON = "proxies_json"
         private const val KEY_PROXY_CHANNEL = "proxy_channel"
         private const val BOT_USERNAME = "Omnixapp_bot"
+        private const val MAX_CONCURRENT_TG = 3
     }
 }

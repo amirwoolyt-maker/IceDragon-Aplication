@@ -241,6 +241,16 @@ class MainActivity : FlutterActivity() {
                     val channel = call.argument<String>("channel") ?: ""
                     inBackground(result) { telegramTd.fetchProxiesFromChannel(channel) }
                 }
+                "findResidualFiles" -> {
+                    val pkgs = call.argument<List<String>>("packages") ?: emptyList()
+                    val labels = call.argument<List<String>>("labels") ?: emptyList()
+                    inBackground(result) { findResidualFiles(pkgs, labels) }
+                }
+                "deleteResidualPaths" -> {
+                    val paths = call.argument<List<String>>("paths") ?: emptyList()
+                    inBackground(result) { deleteResidualPaths(paths) }
+                }
+                "openAllFilesAccess" -> result.success(openAllFilesAccess())
                 "openExternalUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     result.success(
@@ -1345,6 +1355,128 @@ class MainActivity : FlutterActivity() {
             pendingMediaPermResult = null
             appHubChannel?.invokeMethod("mediaPermissionsResult", granted)
         }
+    }
+
+    private fun openAllFilesAccess(): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
+    private fun findResidualFiles(
+        targetPackages: List<String>,
+        targetLabels: List<String>,
+    ): Map<String, Any?> {
+        val ext = Environment.getExternalStorageDirectory()
+        val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+        val installed = runCatching {
+            packageManager.getInstalledPackages(0).map { it.packageName }.toSet()
+        }.getOrDefault(emptySet())
+
+        val items = ArrayList<Map<String, Any?>>()
+        val seenPaths = HashSet<String>()
+        val areas = listOf("Android/data", "Android/obb", "Android/media")
+
+        fun addCandidate(dir: File, area: String, pkg: String) {
+            if (!dir.exists() || !seenPaths.add(dir.absolutePath)) return
+            val size = computeDirSize(dir, 0)
+            items.add(
+                mapOf(
+                    "path" to dir.absolutePath,
+                    "name" to dir.name,
+                    "area" to area,
+                    "packageName" to pkg,
+                    "sizeBytes" to size,
+                    "canDelete" to (dir.canWrite() || hasAllFiles),
+                ),
+            )
+        }
+
+        if (targetPackages.isNotEmpty()) {
+            for (pkg in targetPackages) {
+                val cleanPkg = pkg.trim()
+                if (cleanPkg.isEmpty() || cleanPkg in installed || cleanPkg == packageName) continue
+                for (area in areas) {
+                    addCandidate(File(ext, "$area/$cleanPkg"), area, cleanPkg)
+                }
+            }
+            for (rawLabel in targetLabels) {
+                val label = rawLabel.trim()
+                if (label.length < 4 || label.contains('/') || label.contains('\\')) continue
+                val candidate = File(ext, label)
+                if (candidate.exists() && candidate.isDirectory) {
+                    addCandidate(candidate, "Internal", label)
+                }
+            }
+        } else {
+            for (area in areas) {
+                val base = File(ext, area)
+                val children = base.listFiles() ?: continue
+                for (child in children) {
+                    if (!child.isDirectory) continue
+                    val name = child.name
+                    if (!name.contains('.') || name.startsWith(".")) continue
+                    if (name == packageName || name in installed) continue
+                    addCandidate(child, area, name)
+                }
+            }
+        }
+
+        items.sortByDescending { (it["sizeBytes"] as? Long) ?: 0L }
+        return mapOf(
+            "items" to items,
+            "hasAllFilesAccess" to hasAllFiles,
+        )
+    }
+
+    private fun computeDirSize(file: File, depth: Int): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        if (depth >= 5) return 0L
+        var total = 0L
+        val children = file.listFiles() ?: return 0L
+        for (c in children) {
+            total += if (c.isDirectory) computeDirSize(c, depth + 1) else c.length()
+        }
+        return total
+    }
+
+    private fun deleteResidualPaths(paths: List<String>): Map<String, Any?> {
+        val extRoot = Environment.getExternalStorageDirectory().absolutePath
+        var deletedCount = 0
+        var freedBytes = 0L
+        val failedPaths = ArrayList<String>()
+        for (raw in paths) {
+            val f = File(raw)
+            if (!f.absolutePath.startsWith(extRoot)) {
+                failedPaths.add(raw)
+                continue
+            }
+            val size = computeDirSize(f, 0)
+            val ok = runCatching { f.deleteRecursively() }.getOrDefault(false) && !f.exists()
+            if (ok) {
+                deletedCount++
+                freedBytes += size
+            } else {
+                failedPaths.add(raw)
+            }
+        }
+        return mapOf(
+            "deletedCount" to deletedCount,
+            "freedBytes" to freedBytes,
+            "failedPaths" to failedPaths,
+        )
     }
 
     @Deprecated("Uninstall activity result")
