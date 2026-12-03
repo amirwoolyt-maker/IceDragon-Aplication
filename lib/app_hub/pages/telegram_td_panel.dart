@@ -654,6 +654,8 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   final _passwordController = TextEditingController();
   String _selectedCountryCode = '+98';
   String _selectedCountryFlag = '🇮🇷';
+  String _tgSearchQuery = '';
+  String _tgSortMode = 'newest'; // newest | size | name
 
   final Map<int, (int, DateTime)> _speedSamples = {};
   final Map<int, int> _speeds = {};
@@ -1765,15 +1767,88 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
 
   Widget _buildFilesSection(HubStrings s, ThemeData theme) {
     final visible = _files.where((item) {
+      if (_tgSearchQuery.trim().isNotEmpty) {
+        final q = _tgSearchQuery.trim().toLowerCase();
+        final name = '${item['name'] ?? ''}'.toLowerCase();
+        if (!name.contains(q)) return false;
+      }
       if (_kindFilter == 'all') return true;
       final cat = '${item['category'] ?? ''}';
       final kind = '${item['kind'] ?? ''}';
       return cat == _kindFilter || kind == _kindFilter;
     }).toList();
+    if (_tgSortMode == 'size') {
+      visible.sort(
+        (a, b) => ((b['sizeBytes'] as num?)?.toInt() ?? 0).compareTo(
+          (a['sizeBytes'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    } else if (_tgSortMode == 'name') {
+      visible.sort(
+        (a, b) => '${a['name'] ?? ''}'.toLowerCase().compareTo(
+          '${b['name'] ?? ''}'.toLowerCase(),
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_files.isNotEmpty) ...[
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  onChanged: (v) => setState(() => _tgSearchQuery = v),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    hintText: s.tr('Search Telegram files…', 'جستجو در فایل‌های تلگرام…'),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: s.tr('Sort', 'مرتب‌سازی'),
+                initialValue: _tgSortMode,
+                onSelected: (v) => setState(() => _tgSortMode = v),
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: 'newest',
+                    child: Text(s.tr('Newest', 'جدیدترین')),
+                  ),
+                  PopupMenuItem(
+                    value: 'size',
+                    child: Text(s.tr('Largest', 'بزرگ‌ترین')),
+                  ),
+                  PopupMenuItem(
+                    value: 'name',
+                    child: Text(s.tr('Name', 'نام')),
+                  ),
+                ],
+                child: Chip(
+                  avatar: const Icon(Icons.sort_rounded, size: 16),
+                  label: Text(
+                    _tgSortMode == 'size'
+                        ? s.tr('Size', 'حجم')
+                        : _tgSortMode == 'name'
+                        ? s.tr('Name', 'نام')
+                        : s.tr('Newest', 'جدیدترین'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
         Row(
           children: [
             Expanded(
@@ -1946,6 +2021,62 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     );
   }
 
+  Future<void> _showFilePreviewSheet(
+    HubStrings s, {
+    required String name,
+    required String category,
+    required int size,
+    required bool completed,
+    required String localUri,
+    required String localPath,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              name,
+              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${_categoryLabel(s, category)} · ${widget.formatBytes(size)}',
+              style: Theme.of(ctx).textTheme.bodyMedium,
+            ),
+            if (localPath.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                localPath,
+                style: Theme.of(ctx).textTheme.bodySmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+            const SizedBox(height: 16),
+            if (completed)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  AppHubPlatformChannel.tgOpenFile(
+                    localUri.isNotEmpty ? localUri : localPath,
+                    name,
+                  );
+                },
+                icon: const Icon(Icons.open_in_new_rounded),
+                label: Text(s.downloadOpen),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFileCard(
     Map<Object?, Object?> item,
     HubStrings s,
@@ -1990,7 +2121,15 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                     _selectedIds.add(fileId);
                   }
                 })
-              : null,
+              : () => _showFilePreviewSheet(
+                  s,
+                  name: name,
+                  category: category,
+                  size: size,
+                  completed: completed,
+                  localUri: localUri,
+                  localPath: localPath,
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

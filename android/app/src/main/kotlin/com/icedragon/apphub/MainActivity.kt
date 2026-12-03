@@ -66,6 +66,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DownloadForegroundService.actionListener = { action ->
+            when (action) {
+                DownloadForegroundService.ACTION_PAUSE_ALL -> chunkedDownloader.pauseAll()
+                DownloadForegroundService.ACTION_RESUME_ALL -> chunkedDownloader.resumeAll()
+            }
+        }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "icedragon.apphub/android")
         appHubChannel = channel
         channel.setMethodCallHandler { call, result ->
