@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:icedragon_app_hub/app_hub/download_task.dart';
 import 'package:icedragon_app_hub/app_hub/pages/download_manager_page.dart';
+import 'package:icedragon_app_hub/app_hub/pages/jalali_timer_sheet.dart';
 
 void main() {
   test('download task parses native status, computes bounded progress, and infers apk category', () {
@@ -37,7 +38,8 @@ void main() {
     expect(find.text('Download Manager'), findsWidgets);
     expect(find.text('Telegram Downloader'), findsOneWidget);
     expect(find.text('Telegram link workflow'), findsNothing);
-    expect(find.text('Start download'), findsOneWidget);
+    expect(find.text('Add to Queue'), findsOneWidget);
+    expect(find.text('Set Timer'), findsOneWidget);
     expect(find.text('16x'), findsNothing);
     expect(find.text('Proxy'), findsNothing);
 
@@ -45,5 +47,12 @@ void main() {
     await tester.pump();
     expect(find.text('Telegram Downloader'), findsNWidgets(3));
     expect(tester.takeException(), isNull);
+  });
+
+  test('JalaliDate converts Gregorian dates accurately and compares past vs future', () {
+    final nowruz2026 = JalaliDate.fromDateTime(DateTime(2026, 3, 21, 12));
+    expect(nowruz2026, const JalaliDate(1405, 1, 1));
+    expect(nowruz2026.addDays(1), const JalaliDate(1405, 1, 2));
+    expect(const JalaliDate(1405, 1, 1).compareTo(const JalaliDate(1405, 1, 2)), lessThan(0));
   });
 }

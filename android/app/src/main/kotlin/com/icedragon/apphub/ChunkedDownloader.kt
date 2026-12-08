@@ -50,6 +50,10 @@ class ChunkedDownloader(private val context: Context) {
         var userLockedCategory: Boolean = false,
         var speedBps: Long = 0L,
         var discoveredLinksJson: String = "",
+        var sortOrder: Int = 0,
+        var scheduledStartMs: Long = 0L,
+        var scheduledStopMs: Long = 0L,
+        @Transient var forceBypassLimit: Boolean = false,
         val cancelFlag: AtomicBoolean = AtomicBoolean(false),
         val pauseFlag: AtomicBoolean = AtomicBoolean(false),
     ) {
@@ -77,6 +81,9 @@ class ChunkedDownloader(private val context: Context) {
             "category" to category,
             "speedBps" to speedBps,
             "discoveredLinksJson" to discoveredLinksJson,
+            "sortOrder" to sortOrder,
+            "scheduledStartMs" to scheduledStartMs,
+            "scheduledStopMs" to scheduledStopMs,
         )
 
         fun toJson(): JSONObject = JSONObject().apply {
@@ -93,6 +100,9 @@ class ChunkedDownloader(private val context: Context) {
             put("category", category)
             put("userLockedCategory", userLockedCategory)
             put("discoveredLinksJson", discoveredLinksJson)
+            put("sortOrder", sortOrder)
+            put("scheduledStartMs", scheduledStartMs)
+            put("scheduledStopMs", scheduledStopMs)
         }
     }
 
@@ -158,6 +168,9 @@ class ChunkedDownloader(private val context: Context) {
         rawTitle: String,
         connections: Int = OPTIMAL_CONNECTIONS,
         category: String = "",
+        startImmediately: Boolean = false,
+        scheduledStartMs: Long = 0L,
+        scheduledStopMs: Long = 0L,
     ): Long? {
         val uri = normalizeUri(rawUrl) ?: return null
         val id = nextId.incrementAndGet()
@@ -167,11 +180,13 @@ class ChunkedDownloader(private val context: Context) {
         val resolvedCat = explicitCat.ifBlank {
             DownloadStorageHelper.autoCategory(guessed, mime, uri.toString())
         }
+        val nextSortOrder = (tasks.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val initialStatus = if (startImmediately) STATUS_PENDING else STATUS_PAUSED
         val task = TaskState(
             id = id,
             url = uri.toString(),
             title = guessed,
-            status = STATUS_PENDING,
+            status = initialStatus,
             totalBytes = -1L,
             downloadedBytes = 0L,
             connections = connections.coerceIn(1, MAX_CONNECTIONS),
@@ -180,22 +195,81 @@ class ChunkedDownloader(private val context: Context) {
             mediaMimeType = mime,
             category = resolvedCat,
             userLockedCategory = explicitCat.isNotEmpty(),
+            sortOrder = nextSortOrder,
+            scheduledStartMs = scheduledStartMs.coerceAtLeast(0L),
+            scheduledStopMs = scheduledStopMs.coerceAtLeast(0L),
         )
+        if (!startImmediately) {
+            task.pauseFlag.set(true)
+        }
         tasks[id] = task
-        synchronized(queueLock) {
-            fifoPendingIds.addLast(id)
+        if (startImmediately) {
+            synchronized(queueLock) {
+                fifoPendingIds.addLast(id)
+            }
         }
         persistTasks()
-        dispatchQueue()
+        if (scheduledStartMs > 0L || scheduledStopMs > 0L) {
+            DownloadScheduleManager.setHttpItemSchedule(
+                context,
+                id,
+                scheduledStartMs,
+                scheduledStopMs,
+                syncTask = false,
+            )
+        }
+        if (startImmediately) {
+            dispatchQueue()
+        }
         return id
     }
 
     fun list(): List<Map<String, Any?>> =
-        tasks.values.sortedByDescending { it.id }.map { it.toMap() }
+        tasks.values
+            .sortedWith(compareBy<TaskState> { it.sortOrder }.thenBy { it.id })
+            .map { it.toMap() }
+
+    fun reorderTasks(orderedIds: List<Long>): Boolean {
+        if (orderedIds.isEmpty()) return false
+        var idx = 0
+        val seen = HashSet<Long>()
+        for (id in orderedIds) {
+            val t = tasks[id] ?: continue
+            if (seen.add(id)) {
+                t.sortOrder = idx++
+            }
+        }
+        for (t in tasks.values.sortedWith(compareBy<TaskState> { it.sortOrder }.thenBy { it.id })) {
+            if (seen.add(t.id)) {
+                t.sortOrder = idx++
+            }
+        }
+        synchronized(queueLock) {
+            val sortedPending = fifoPendingIds.sortedWith(
+                compareBy<Long> { tasks[it]?.sortOrder ?: Int.MAX_VALUE }.thenBy { it },
+            )
+            fifoPendingIds.clear()
+            fifoPendingIds.addAll(sortedPending)
+        }
+        persistTasks()
+        return true
+    }
+
+    fun syncScheduleMetadata(id: Long, startMs: Long, stopMs: Long) {
+        val task = tasks[id] ?: return
+        task.scheduledStartMs = startMs.coerceAtLeast(0L)
+        task.scheduledStopMs = stopMs.coerceAtLeast(0L)
+        if (startMs > System.currentTimeMillis() && task.status == STATUS_PENDING) {
+            pause(id)
+        } else {
+            persistTasks()
+        }
+    }
 
     fun pause(id: Long): Boolean {
         val task = tasks[id] ?: return false
         task.pauseFlag.set(true)
+        task.forceBypassLimit = false
         synchronized(queueLock) {
             fifoPendingIds.remove(id)
         }
@@ -214,6 +288,7 @@ class ChunkedDownloader(private val context: Context) {
             fifoPendingIds.clear()
         }
         for (task in tasks.values) {
+            task.forceBypassLimit = false
             if (task.status == STATUS_RUNNING || task.status == STATUS_PENDING) {
                 task.pauseFlag.set(true)
                 task.status = STATUS_PAUSED
@@ -228,21 +303,33 @@ class ChunkedDownloader(private val context: Context) {
         return count
     }
 
-    fun resume(id: Long): Boolean {
+    fun resume(id: Long, forceBypassLimit: Boolean = false): Boolean {
         val task = tasks[id] ?: return false
-        if (task.status == STATUS_RUNNING || task.status == STATUS_PENDING || task.status == STATUS_SUCCESSFUL) {
+        if (task.status == STATUS_SUCCESSFUL) {
             return false
+        }
+        if (task.status == STATUS_RUNNING) {
+            return true
+        }
+        if (forceBypassLimit) {
+            task.forceBypassLimit = true
         }
         task.cancelFlag.set(false)
         task.pauseFlag.set(false)
         task.reason = ""
         task.discoveredLinksJson = ""
         task.speedBps = 0L
+        task.scheduledStartMs = 0L
         task.status = STATUS_PENDING
         synchronized(queueLock) {
             if (!fifoPendingIds.contains(id)) {
                 fifoPendingIds.addLast(id)
             }
+            val sortedPending = fifoPendingIds.sortedWith(
+                compareBy<Long> { tasks[it]?.sortOrder ?: Int.MAX_VALUE }.thenBy { it },
+            )
+            fifoPendingIds.clear()
+            fifoPendingIds.addAll(sortedPending)
         }
         persistTasks()
         dispatchQueue()
@@ -251,9 +338,10 @@ class ChunkedDownloader(private val context: Context) {
 
     fun resumeAll(): Int {
         var count = 0
-        for (task in tasks.values.sortedBy { it.id }) {
+        val ordered = tasks.values.sortedWith(compareBy<TaskState> { it.sortOrder }.thenBy { it.id })
+        for (task in ordered) {
             if (task.status == STATUS_PAUSED || task.status == STATUS_FAILED) {
-                if (resume(task.id)) count++
+                if (resume(task.id, forceBypassLimit = false)) count++
             }
         }
         return count
@@ -262,6 +350,9 @@ class ChunkedDownloader(private val context: Context) {
     fun cancel(id: Long): Boolean {
         val task = tasks[id] ?: return false
         task.cancelFlag.set(true)
+        task.forceBypassLimit = false
+        task.scheduledStartMs = 0L
+        task.scheduledStopMs = 0L
         synchronized(queueLock) {
             fifoPendingIds.remove(id)
         }
@@ -269,6 +360,7 @@ class ChunkedDownloader(private val context: Context) {
         task.speedBps = 0L
         task.reason = "Canceled"
         cleanupTempFiles(id)
+        DownloadScheduleManager.clearHttpItemSchedule(context, id, syncTask = false)
         persistTasks()
         dispatchQueue()
         return true
@@ -281,6 +373,7 @@ class ChunkedDownloader(private val context: Context) {
             fifoPendingIds.remove(id)
         }
         cleanupTempFiles(id)
+        DownloadScheduleManager.clearHttpItemSchedule(context, id, syncTask = false)
         persistTasks()
         dispatchQueue()
         return true
@@ -293,6 +386,7 @@ class ChunkedDownloader(private val context: Context) {
             fifoPendingIds.remove(id)
         }
         cleanupTempFiles(id)
+        DownloadScheduleManager.clearHttpItemSchedule(context, id, syncTask = false)
         if (task.localUri.isNotBlank()) {
             DownloadStorageHelper.deleteStoredFile(context, task.localUri)
         }
@@ -339,8 +433,31 @@ class ChunkedDownloader(private val context: Context) {
         }
         val toStart = mutableListOf<TaskState>()
         synchronized(queueLock) {
+            val sortedPending = fifoPendingIds.sortedWith(
+                compareBy<Long> { tasks[it]?.sortOrder ?: Int.MAX_VALUE }.thenBy { it },
+            )
+            fifoPendingIds.clear()
+            fifoPendingIds.addAll(sortedPending)
+
             var activeRunning = tasks.values.count { it.status == STATUS_RUNNING }
             val limit = maxConcurrentLimit()
+
+            // Pass 1: Force-start individual per-file scheduled timers even if activeRunning >= limit
+            val forcedIds = fifoPendingIds.filter { id ->
+                val t = tasks[id]
+                t != null && t.forceBypassLimit && t.status == STATUS_PENDING &&
+                    !t.cancelFlag.get() && !t.pauseFlag.get()
+            }
+            for (fid in forcedIds) {
+                fifoPendingIds.remove(fid)
+                val task = tasks[fid] ?: continue
+                task.status = STATUS_RUNNING
+                task.reason = ""
+                activeRunning++
+                toStart.add(task)
+            }
+
+            // Pass 2: Normal top-to-bottom priority queue up to concurrent limit (3 by default)
             while (activeRunning < limit && fifoPendingIds.isNotEmpty()) {
                 val nextTaskId = fifoPendingIds.removeFirst()
                 val task = tasks[nextTaskId] ?: continue
@@ -502,8 +619,12 @@ class ChunkedDownloader(private val context: Context) {
         task.localUri = finalUri
         task.totalBytes = max(task.totalBytes, task.downloadedBytes)
         task.speedBps = 0L
+        task.forceBypassLimit = false
+        task.scheduledStartMs = 0L
+        task.scheduledStopMs = 0L
         task.status = STATUS_SUCCESSFUL
         task.reason = ""
+        DownloadScheduleManager.clearHttpItemSchedule(context, task.id, syncTask = false)
         persistTasks()
         syncForeground()
     }
@@ -1012,7 +1133,9 @@ class ChunkedDownloader(private val context: Context) {
 
     private fun persistTasks() {
         val arr = JSONArray()
-        tasks.values.sortedBy { it.id }.forEach { arr.put(it.toJson()) }
+        tasks.values
+            .sortedWith(compareBy<TaskState> { it.sortOrder }.thenBy { it.id })
+            .forEach { arr.put(it.toJson()) }
         prefs.edit().putString(TASKS_KEY, arr.toString()).commit()
     }
 
@@ -1036,7 +1159,7 @@ class ChunkedDownloader(private val context: Context) {
             } else {
                 DownloadStorageHelper.autoCategory(title, mime, url)
             }
-            tasks[id] = TaskState(
+            val task = TaskState(
                 id = id,
                 url = url,
                 title = title,
@@ -1050,12 +1173,27 @@ class ChunkedDownloader(private val context: Context) {
                 category = cat,
                 userLockedCategory = obj.optBoolean("userLockedCategory", false),
                 discoveredLinksJson = obj.optString("discoveredLinksJson"),
+                sortOrder = obj.optInt("sortOrder", i),
+                scheduledStartMs = obj.optLong("scheduledStartMs", 0L),
+                scheduledStopMs = obj.optLong("scheduledStopMs", 0L),
             )
+            if (status == STATUS_PAUSED) {
+                task.pauseFlag.set(true)
+            }
+            tasks[id] = task
         }
         nextId.set(maxId)
     }
 
     companion object {
+        @Volatile
+        private var instance: ChunkedDownloader? = null
+
+        fun getInstance(context: Context): ChunkedDownloader =
+            instance ?: synchronized(this) {
+                instance ?: ChunkedDownloader(context.applicationContext).also { instance = it }
+            }
+
         const val STATUS_PENDING = 1
         const val STATUS_RUNNING = 2
         const val STATUS_PAUSED = 4

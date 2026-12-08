@@ -7,6 +7,7 @@ import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../hub_strings.dart';
 import 'hub_widgets.dart';
+import 'jalali_timer_sheet.dart';
 
 String _categoryLabel(HubStrings s, String cat) => switch (cat) {
   'apk' => 'APK',
@@ -655,7 +656,10 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   String _selectedCountryCode = '+98';
   String _selectedCountryFlag = '🇮🇷';
   String _tgSearchQuery = '';
-  String _tgSortMode = 'newest'; // newest | size | name
+  String _tgSortMode = 'priority'; // priority | newest | size | name
+  int _tgGlobalStartMs = 0;
+  int _tgGlobalStopMs = 0;
+  bool _canExactAlarms = true;
 
   final Map<int, (int, DateTime)> _speedSamples = {};
   final Map<int, int> _speeds = {};
@@ -683,6 +687,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   void initState() {
     super.initState();
     unawaited(_initLoad());
+    unawaited(_loadTgScheduleSnapshot());
     _poller = Timer.periodic(
       const Duration(milliseconds: 1400),
       (_) => unawaited(_pollTick()),
@@ -1765,6 +1770,88 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     }
   }
 
+  Future<void> _loadTgScheduleSnapshot() async {
+    final snap = await AppHubPlatformChannel.getSchedulesSnapshot();
+    if (!mounted) return;
+    setState(() {
+      _tgGlobalStartMs = (snap['tgGlobalStartMs'] as num?)?.toInt() ?? 0;
+      _tgGlobalStopMs = (snap['tgGlobalStopMs'] as num?)?.toInt() ?? 0;
+      _canExactAlarms = snap['canExactAlarms'] != false;
+    });
+  }
+
+  Future<void> _showTgGlobalTimerSheet(
+    HubStrings s,
+    List<Map<Object?, Object?>> visible,
+  ) async {
+    final res = await showJalaliDownloadTimerSheet(
+      context,
+      title: s.tr('Telegram Queue Timer', 'تایمر صف دانلود تلگرام'),
+      subtitle: s.tr(
+        'Downloads Telegram files 3-by-3 in priority order (runs even if app closes)',
+        'فایل‌های تلگرام را به ترتیب اولویت (۳ تا ۳ تا) دانلود می‌کند؛ حتی در حالت بسته بودن اپ',
+      ),
+      initialStartMs: _tgGlobalStartMs,
+      initialStopMs: _tgGlobalStopMs,
+      canExactAlarms: _canExactAlarms,
+    );
+    if (res == null || !mounted) return;
+    final ordered = [
+      for (final f in visible)
+        if (f['isCompleted'] != true && ((f['fileId'] as num?)?.toInt() ?? 0) > 0)
+          <String, Object>{
+            'fileId': (f['fileId'] as num).toInt(),
+            'name': '${f['name'] ?? ''}',
+          },
+    ];
+    await AppHubPlatformChannel.tgSetGlobalSchedule(
+      startMs: res.cleared ? 0 : res.startEpochMs,
+      stopMs: res.cleared ? 0 : res.stopEpochMs,
+      files: ordered,
+    );
+    await _loadTgScheduleSnapshot();
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          res.cleared
+              ? s.tr('Telegram timer cleared', 'تایمر تلگرام حذف شد')
+              : s.tr(
+                  'Telegram timer active: ${JalaliDate.formatEpochMs(res.startEpochMs, fa: s.isFa)}',
+                  'تایمر تلگرام فعال شد: ${JalaliDate.formatEpochMs(res.startEpochMs, fa: true)}',
+                ),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _showTgFileTimerSheet(
+    HubStrings s,
+    Map<Object?, Object?> item,
+  ) async {
+    final fileId = (item['fileId'] as num?)?.toInt() ?? 0;
+    final name = '${item['name'] ?? 'file'}';
+    final sMs = (item['scheduledStartMs'] as num?)?.toInt() ?? 0;
+    final eMs = (item['scheduledStopMs'] as num?)?.toInt() ?? 0;
+    final res = await showJalaliDownloadTimerSheet(
+      context,
+      title: s.tr('Telegram File Timer', 'تایمر اختصاصی فایل تلگرام'),
+      subtitle: name,
+      initialStartMs: sMs,
+      initialStopMs: eMs,
+      canExactAlarms: _canExactAlarms,
+    );
+    if (res == null || !mounted) return;
+    await AppHubPlatformChannel.tgSetItemSchedule(
+      fileId: fileId,
+      fileName: name,
+      startMs: res.cleared ? 0 : res.startEpochMs,
+      stopMs: res.cleared ? 0 : res.stopEpochMs,
+    );
+    await _refreshState(refreshFiles: true);
+  }
+
   Widget _buildFilesSection(HubStrings s, ThemeData theme) {
     final visible = _files.where((item) {
       if (_tgSearchQuery.trim().isNotEmpty) {
@@ -1789,7 +1876,19 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
           '${b['name'] ?? ''}'.toLowerCase(),
         ),
       );
+    } else if (_tgSortMode == 'newest') {
+      visible.sort(
+        (a, b) => ((b['dateSec'] as num?)?.toInt() ?? 0).compareTo(
+          (a['dateSec'] as num?)?.toInt() ?? 0,
+        ),
+      );
     }
+
+    final canDragReorder =
+        _tgSortMode == 'priority' &&
+        _kindFilter == 'all' &&
+        _tgSearchQuery.trim().isEmpty &&
+        !_multiSelect;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1821,6 +1920,10 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                 onSelected: (v) => setState(() => _tgSortMode = v),
                 itemBuilder: (ctx) => [
                   PopupMenuItem(
+                    value: 'priority',
+                    child: Text(s.tr('Priority (Drag)', 'اولویت (دستی)')),
+                  ),
+                  PopupMenuItem(
                     value: 'newest',
                     child: Text(s.tr('Newest', 'جدیدترین')),
                   ),
@@ -1836,7 +1939,9 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                 child: Chip(
                   avatar: const Icon(Icons.sort_rounded, size: 16),
                   label: Text(
-                    _tgSortMode == 'size'
+                    _tgSortMode == 'priority'
+                        ? s.tr('Priority', 'اولویت')
+                        : _tgSortMode == 'size'
                         ? s.tr('Size', 'حجم')
                         : _tgSortMode == 'name'
                         ? s.tr('Name', 'نام')
@@ -1877,7 +1982,17 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                 ),
               ),
             ),
-            if (_files.isNotEmpty)
+            if (_files.isNotEmpty) ...[
+              IconButton(
+                tooltip: s.tr('Telegram Queue Timer', 'تایمر صف تلگرام'),
+                onPressed: () => _showTgGlobalTimerSheet(s, visible),
+                icon: Icon(
+                  Icons.schedule_rounded,
+                  color: (_tgGlobalStartMs > 0 || _tgGlobalStopMs > 0)
+                      ? DarkGlassPalette.cyan
+                      : null,
+                ),
+              ),
               IconButton(
                 tooltip: s.multiSelect,
                 onPressed: () => setState(() {
@@ -1891,6 +2006,7 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                   color: _multiSelect ? DarkGlassPalette.cyan : null,
                 ),
               ),
+            ],
           ],
         ),
         if (_multiSelect && visible.isNotEmpty) ...[
@@ -2015,6 +2131,47 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
               ],
             ),
           )
+        else if (canDragReorder)
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            itemCount: visible.length,
+            proxyDecorator: (child, index, animation) => AnimatedBuilder(
+              animation: animation,
+              builder: (ctx, c) => Transform.scale(
+                scale: 1.0 + (animation.value * 0.03),
+                child: Material(
+                  color: Colors.transparent,
+                  elevation: 10 * animation.value,
+                  borderRadius: BorderRadius.circular(18),
+                  child: c,
+                ),
+              ),
+              child: child,
+            ),
+            onReorder: (oldIndex, newIndex) async {
+              if (newIndex > oldIndex) newIndex--;
+              final reordered = List<Map<Object?, Object?>>.from(visible);
+              final moved = reordered.removeAt(oldIndex);
+              reordered.insert(newIndex, moved);
+              setState(() => _files = reordered);
+              final ids = [
+                for (final f in reordered)
+                  if (((f['fileId'] as num?)?.toInt() ?? 0) > 0)
+                    (f['fileId'] as num).toInt(),
+              ];
+              await AppHubPlatformChannel.tgReorderFiles(ids);
+            },
+            itemBuilder: (ctx, index) {
+              final item = visible[index];
+              final fid = (item['fileId'] as num?)?.toInt() ?? index;
+              return KeyedSubtree(
+                key: ValueKey<int>(fid),
+                child: _buildFileCard(item, s, theme, dragIndex: index),
+              );
+            },
+          )
         else
           for (final item in visible) _buildFileCard(item, s, theme),
       ],
@@ -2080,8 +2237,9 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   Widget _buildFileCard(
     Map<Object?, Object?> item,
     HubStrings s,
-    ThemeData theme,
-  ) {
+    ThemeData theme, {
+    int? dragIndex,
+  }) {
     final fileId = (item['fileId'] as num?)?.toInt() ?? 0;
     final name = '${item['name'] ?? 'file'}';
     final kind = '${item['kind'] ?? 'document'}';
@@ -2091,6 +2249,9 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
     final downloading = item['isDownloading'] == true;
     final queued = item['isQueued'] == true;
     final completed = item['isCompleted'] == true;
+    final schedStartMs = (item['scheduledStartMs'] as num?)?.toInt() ?? 0;
+    final schedStopMs = (item['scheduledStopMs'] as num?)?.toInt() ?? 0;
+    final hasTimer = schedStartMs > 0 || schedStopMs > 0;
     final localUri = '${item['localUri'] ?? ''}';
     final localPath = '${item['localPath'] ?? ''}';
     final speed = _speeds[fileId] ?? 0;
@@ -2135,6 +2296,18 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
             children: [
               Row(
                 children: [
+                  if (dragIndex != null)
+                    ReorderableDragStartListener(
+                      index: dragIndex,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: Icon(
+                          Icons.drag_indicator_rounded,
+                          size: 20,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   if (_multiSelect)
                     Checkbox(
                       value: selected,
@@ -2182,6 +2355,13 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                                 text: s.tr('Queued', 'در صف'),
                                 color: DarkGlassPalette.amber,
                               ),
+                            if (hasTimer)
+                              IcePillBadge(
+                                text: schedStartMs > 0
+                                    ? '⏱ ${JalaliDate.formatEpochMs(schedStartMs, fa: s.isFa)}'
+                                    : '⏹ ${JalaliDate.formatEpochMs(schedStopMs, fa: s.isFa)}',
+                                color: DarkGlassPalette.cyan,
+                              ),
                             Text(
                               '${widget.formatBytes(done)} / ${widget.formatBytes(size)}'
                               '${downloading ? ' ($pct%)' : ''}'
@@ -2196,6 +2376,17 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
                       ],
                     ),
                   ),
+                  if (!completed)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: s.tr('File Timer', 'تایمر فایل'),
+                      onPressed: () => _showTgFileTimerSheet(s, item),
+                      icon: Icon(
+                        Icons.schedule_rounded,
+                        size: 19,
+                        color: hasTimer ? DarkGlassPalette.cyan : null,
+                      ),
+                    ),
                   if (completed) ...[
                     IconButton(
                       tooltip: s.downloadOpen,

@@ -23,6 +23,9 @@ class HubDownloadTask {
     this.speedBps = 0,
     this.localUri = '',
     this.discoveredLinks = const [],
+    this.sortOrder = 0,
+    this.scheduledStartMs = 0,
+    this.scheduledStopMs = 0,
   });
 
   factory HubDownloadTask.fromPlatformMap(Map<Object?, Object?> map) {
@@ -94,6 +97,9 @@ class HubDownloadTask {
       speedBps: asInt(map['speedBps']),
       localUri: '${map['localUri'] ?? ''}',
       discoveredLinks: links,
+      sortOrder: asInt(map['sortOrder']),
+      scheduledStartMs: asInt(map['scheduledStartMs']),
+      scheduledStopMs: asInt(map['scheduledStopMs']),
     );
   }
 
@@ -203,6 +209,11 @@ class HubDownloadTask {
   final int speedBps;
   final String localUri;
   final List<DiscoveredDownloadLink> discoveredLinks;
+  final int sortOrder;
+  final int scheduledStartMs;
+  final int scheduledStopMs;
+
+  bool get hasSchedule => scheduledStartMs > 0 || scheduledStopMs > 0;
 
   bool get isComplete => status == 'completed';
   bool get isActive => status == 'running' || status == 'pending';

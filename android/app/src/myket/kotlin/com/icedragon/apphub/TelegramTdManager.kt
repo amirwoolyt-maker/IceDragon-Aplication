@@ -38,7 +38,22 @@ class TelegramTdManager(private val context: Context) {
     fun getSavedProxyChannel(): String = ""
     fun fetchProxiesFromChannel(rawChannel: String): Map<String, Any?> = emptyMap()
     fun listSavedFiles(chatMode: String = "bot"): List<Map<String, Any?>> = emptyList()
-    fun downloadFile(fileId: Int, fileName: String): Boolean = false
+    fun reorderFiles(orderedFileIds: List<Int>): Boolean = false
+    fun ensureReadyForBackground(timeoutMs: Long = 18_000L): Boolean = false
+    fun triggerScheduledFileStart(fileId: Int, fileName: String): Boolean = false
+    fun triggerGlobalScheduledStart(orderedFiles: List<Pair<Int, String>>): Int = 0
+    fun pauseAllTg(): Int = 0
+    fun downloadFile(fileId: Int, fileName: String, forceBypassLimit: Boolean = false): Boolean = false
     fun cancelDownload(fileId: Int): Boolean = false
     fun deleteDownloadedFile(fileId: Int, localUri: String): Boolean = false
+
+    companion object {
+        @Volatile
+        private var instance: TelegramTdManager? = null
+
+        fun getInstance(context: Context): TelegramTdManager =
+            instance ?: synchronized(this) {
+                instance ?: TelegramTdManager(context.applicationContext).also { instance = it }
+            }
+    }
 }

@@ -50,12 +50,13 @@ class MainActivity : FlutterActivity() {
     private var pendingMediaPermResult: Result? = null
     private var pendingSharedText: String? = null
     private var appHubChannel: MethodChannel? = null
-    private val chunkedDownloader by lazy { ChunkedDownloader(applicationContext) }
-    private val telegramTd by lazy { TelegramTdManager(applicationContext) }
+    private val chunkedDownloader by lazy { ChunkedDownloader.getInstance(applicationContext) }
+    private val telegramTd by lazy { TelegramTdManager.getInstance(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureSharedText(intent)
+        runCatching { DownloadScheduleManager.armNextAlarm(applicationContext) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -68,7 +69,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         DownloadForegroundService.actionListener = { action ->
             when (action) {
-                DownloadForegroundService.ACTION_PAUSE_ALL -> chunkedDownloader.pauseAll()
+                DownloadForegroundService.ACTION_PAUSE_ALL -> {
+                    chunkedDownloader.pauseAll()
+                    telegramTd.pauseAllTg()
+                }
                 DownloadForegroundService.ACTION_RESUME_ALL -> chunkedDownloader.resumeAll()
             }
         }
@@ -87,7 +91,20 @@ class MainActivity : FlutterActivity() {
                     val title = call.argument<String>("title") ?: ""
                     val connections = call.argument<Number>("connections")?.toInt() ?: 8
                     val category = call.argument<String>("category") ?: ""
-                    result.success(chunkedDownloader.enqueue(url, title, connections, category))
+                    val startImmediately = call.argument<Boolean>("startImmediately") ?: false
+                    val scheduledStartMs = call.argument<Number>("scheduledStartMs")?.toLong() ?: 0L
+                    val scheduledStopMs = call.argument<Number>("scheduledStopMs")?.toLong() ?: 0L
+                    result.success(
+                        chunkedDownloader.enqueue(
+                            url,
+                            title,
+                            connections,
+                            category,
+                            startImmediately,
+                            scheduledStartMs,
+                            scheduledStopMs,
+                        ),
+                    )
                 }
                 "downloadEnqueueSystem" -> {
                     val url = call.argument<String>("url") ?: ""
@@ -269,6 +286,53 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "getDownloadWifiOnly" -> result.success(chunkedDownloader.isWifiOnly())
+                "downloadReorder" -> {
+                    val raw = call.argument<List<Number>>("orderedIds") ?: emptyList()
+                    result.success(chunkedDownloader.reorderTasks(raw.map { it.toLong() }))
+                }
+                "downloadSetItemSchedule" -> {
+                    maybeRequestNotificationPermission()
+                    val id = call.argument<Number>("id")?.toLong() ?: -1L
+                    val startMs = call.argument<Number>("startMs")?.toLong() ?: 0L
+                    val stopMs = call.argument<Number>("stopMs")?.toLong() ?: 0L
+                    DownloadScheduleManager.setHttpItemSchedule(applicationContext, id, startMs, stopMs)
+                    result.success(true)
+                }
+                "downloadSetGlobalSchedule" -> {
+                    maybeRequestNotificationPermission()
+                    val startMs = call.argument<Number>("startMs")?.toLong() ?: 0L
+                    val stopMs = call.argument<Number>("stopMs")?.toLong() ?: 0L
+                    DownloadScheduleManager.setHttpGlobalSchedule(applicationContext, startMs, stopMs)
+                    result.success(true)
+                }
+                "tgReorderFiles" -> {
+                    val raw = call.argument<List<Number>>("orderedIds") ?: emptyList()
+                    result.success(telegramTd.reorderFiles(raw.map { it.toInt() }))
+                }
+                "tgPauseAll" -> result.success(telegramTd.pauseAllTg())
+                "tgSetItemSchedule" -> {
+                    maybeRequestNotificationPermission()
+                    val fileId = call.argument<Number>("fileId")?.toInt() ?: 0
+                    val fileName = call.argument<String>("fileName") ?: ""
+                    val startMs = call.argument<Number>("startMs")?.toLong() ?: 0L
+                    val stopMs = call.argument<Number>("stopMs")?.toLong() ?: 0L
+                    DownloadScheduleManager.setTgItemSchedule(applicationContext, fileId, fileName, startMs, stopMs)
+                    result.success(true)
+                }
+                "tgSetGlobalSchedule" -> {
+                    maybeRequestNotificationPermission()
+                    val startMs = call.argument<Number>("startMs")?.toLong() ?: 0L
+                    val stopMs = call.argument<Number>("stopMs")?.toLong() ?: 0L
+                    val rawFiles = call.argument<List<Map<String, Any?>>>("files") ?: emptyList()
+                    val pairs = rawFiles.mapNotNull { m ->
+                        val fid = (m["fileId"] as? Number)?.toInt() ?: 0
+                        if (fid > 0) fid to (m["name"]?.toString() ?: "") else null
+                    }
+                    DownloadScheduleManager.setTgGlobalSchedule(applicationContext, startMs, stopMs, pairs)
+                    result.success(true)
+                }
+                "getSchedulesSnapshot" -> result.success(DownloadScheduleManager.getSnapshot(applicationContext))
+                "openExactAlarmSettings" -> result.success(DownloadScheduleManager.openExactAlarmSettings(this))
                 "openExternalUrl" -> {
                     val url = call.argument<String>("url") ?: ""
                     result.success(

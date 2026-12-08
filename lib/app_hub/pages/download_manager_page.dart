@@ -7,6 +7,7 @@ import '../../platform/app_hub_platform.dart';
 import '../../theme/hub_theme.dart';
 import '../download_task.dart';
 import '../hub_strings.dart';
+import 'jalali_timer_sheet.dart';
 import 'telegram_td_panel.dart';
 
 const bool kMyketEdition = bool.fromEnvironment(
@@ -55,13 +56,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   String _selectedNewCategory = ''; // '' = Auto
   String? _lastSharedText;
   String _searchQuery = '';
-  String _sortMode = 'newest'; // newest | size | name
+  String _sortMode = 'priority'; // priority | newest | size | name
   int _speedLimitKbps = 0;
   bool _wifiOnly = false;
-  final Set<int> _scheduledIds = {};
-  TimeOfDay? _scheduleStart;
-  TimeOfDay? _scheduleStop;
-  Timer? _scheduleTimer;
+  bool _startImmediately = false;
+  int _draftStartMs = 0;
+  int _draftStopMs = 0;
+  int _httpGlobalStartMs = 0;
+  int _httpGlobalStopMs = 0;
+  bool _canExactAlarms = true;
 
   static const _presetCategories = [
     'apk',
@@ -83,9 +86,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         unawaited(_refresh(silent: true));
       }
     });
-    _scheduleTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      unawaited(_checkScheduleTick());
-    });
   }
 
   @override
@@ -99,7 +99,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   @override
   void dispose() {
     _poller?.cancel();
-    _scheduleTimer?.cancel();
     _urlController.dispose();
     _nameController.dispose();
     super.dispose();
@@ -185,10 +184,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     }
 
     setState(() => _adding = true);
+    final startNow = urlOverride != null ? true : _startImmediately;
     final id = await AppHubPlatformChannel.enqueueDownload(
       uri.toString(),
       title: (titleOverride ?? _nameController.text).trim(),
       category: _selectedNewCategory,
+      startImmediately: startNow,
+      scheduledStartMs: urlOverride != null ? 0 : _draftStartMs,
+      scheduledStopMs: urlOverride != null ? 0 : _draftStopMs,
     );
     if (!mounted) return;
     setState(() => _adding = false);
@@ -199,47 +202,33 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     if (urlOverride == null) {
       _urlController.clear();
       _nameController.clear();
+      setState(() {
+        _draftStartMs = 0;
+        _draftStopMs = 0;
+      });
     }
-    _showMessage(strings.downloadQueued);
+    _showMessage(
+      _draftStartMs > 0
+          ? strings.tr('Added with timer!', 'به صف با تایمر اضافه شد')
+          : (startNow
+                ? strings.downloadQueued
+                : strings.tr('Added to queue (paused)', 'به صف اضافه شد (آماده دانلود دستی)')),
+    );
     await _refresh(silent: true);
   }
 
   Future<void> _loadDownloaderPrefs() async {
     final limit = await AppHubPlatformChannel.getDownloadSpeedLimit();
     final wifi = await AppHubPlatformChannel.getDownloadWifiOnly();
+    final snap = await AppHubPlatformChannel.getSchedulesSnapshot();
     if (!mounted) return;
     setState(() {
       _speedLimitKbps = limit;
       _wifiOnly = wifi;
+      _httpGlobalStartMs = (snap['httpGlobalStartMs'] as num?)?.toInt() ?? 0;
+      _httpGlobalStopMs = (snap['httpGlobalStopMs'] as num?)?.toInt() ?? 0;
+      _canExactAlarms = snap['canExactAlarms'] != false;
     });
-  }
-
-  Future<void> _checkScheduleTick() async {
-    if (!mounted) return;
-    final now = TimeOfDay.fromDateTime(DateTime.now());
-    final nowMin = now.hour * 60 + now.minute;
-    if (_scheduleStart != null && _scheduledIds.isNotEmpty) {
-      final startMin = _scheduleStart!.hour * 60 + _scheduleStart!.minute;
-      if (nowMin == startMin) {
-        final ids = _scheduledIds.toList();
-        _scheduledIds.clear();
-        _scheduleStart = null;
-        for (final id in ids) {
-          await AppHubPlatformChannel.resumeDownload(id);
-        }
-        if (mounted) setState(() {});
-        await _refresh(silent: true);
-      }
-    }
-    if (_scheduleStop != null) {
-      final stopMin = _scheduleStop!.hour * 60 + _scheduleStop!.minute;
-      if (nowMin == stopMin) {
-        _scheduleStop = null;
-        await AppHubPlatformChannel.pauseAllDownloads();
-        if (mounted) setState(() {});
-        await _refresh(silent: true);
-      }
-    }
   }
 
   Future<void> _showSpeedAndWifiSheet(HubStrings s) async {
@@ -310,129 +299,59 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   Future<void> _showSchedulerDialog(HubStrings s) async {
-    final candidates = _tasks.where((t) => !t.isComplete).toList();
-    if (candidates.isEmpty) {
-      _showMessage(
-        s.tr('No pending or paused downloads to schedule.', 'فایلی در صف برای زمان‌بندی وجود ندارد.'),
-      );
-      return;
-    }
-    final pickedIds = <int>{
-      for (final t in candidates) t.id,
-    };
-    TimeOfDay start = _scheduleStart ?? TimeOfDay.now();
-    TimeOfDay? stop = _scheduleStop;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(s.tr('Download Scheduler', 'زمان‌بندی دانلودها')),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    s.tr(
-                      'Order: FIFO queue (max 3 concurrent). When one finishes, the next starts automatically.',
-                      'ترتیب دانلود: به ترتیب صف (FIFO) و حداکثر ۳ فایل همزمان؛ با اتمام هر فایل، بعدی خودکار شروع می‌شود.',
-                    ),
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final t = await showTimePicker(
-                              context: ctx,
-                              initialTime: start,
-                            );
-                            if (t != null) setDlg(() => start = t);
-                          },
-                          icon: const Icon(Icons.schedule_rounded, size: 17),
-                          label: Text(
-                            '${s.tr("Start", "شروع")}: ${start.format(ctx)}',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            final t = await showTimePicker(
-                              context: ctx,
-                              initialTime: stop ?? start,
-                            );
-                            if (t != null) setDlg(() => stop = t);
-                          },
-                          icon: const Icon(Icons.timer_off_rounded, size: 17),
-                          label: Text(
-                            stop == null
-                                ? s.tr('Stop (Optional)', 'توقف (اختیاری)')
-                                : '${s.tr("Stop", "توقف")}: ${stop!.format(ctx)}',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  for (final t in candidates)
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: pickedIds.contains(t.id),
-                      onChanged: (v) => setDlg(() {
-                        if (v == true) {
-                          pickedIds.add(t.id);
-                        } else {
-                          pickedIds.remove(t.id);
-                        }
-                      }),
-                      title: Text(
-                        t.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(s.cancel),
-            ),
-            FilledButton(
-              onPressed: pickedIds.isEmpty
-                  ? null
-                  : () => Navigator.of(ctx).pop(true),
-              child: Text(s.tr('Save Schedule', 'ثبت زمان‌بندی')),
-            ),
-          ],
-        ),
+    final res = await showJalaliDownloadTimerSheet(
+      context,
+      title: s.tr('Global Download Timer', 'تایمر سراسری صف دانلود'),
+      subtitle: s.tr(
+        'Downloads queued files 3-by-3 in top-to-bottom priority order (runs even if app closes)',
+        'فایل‌های صف را به ترتیب اولویت (۳ تا ۳ تا) شروع می‌کند؛ حتی وقتی برنامه بسته باشد',
       ),
+      initialStartMs: _httpGlobalStartMs,
+      initialStopMs: _httpGlobalStopMs,
+      canExactAlarms: _canExactAlarms,
     );
-    if (saved == true && mounted) {
-      setState(() {
-        _scheduledIds
-          ..clear()
-          ..addAll(pickedIds);
-        _scheduleStart = start;
-        _scheduleStop = stop;
-      });
-      _showMessage(
-        s.tr(
-          'Scheduled ${pickedIds.length} files for ${start.format(context)}',
-          '${pickedIds.length} فایل برای ساعت ${start.format(context)} زمان‌بندی شد',
-        ),
-      );
-    }
+    if (res == null || !mounted) return;
+    await AppHubPlatformChannel.setDownloadGlobalSchedule(
+      startMs: res.cleared ? 0 : res.startEpochMs,
+      stopMs: res.cleared ? 0 : res.stopEpochMs,
+    );
+    await _loadDownloaderPrefs();
+    if (!mounted) return;
+    _showMessage(
+      res.cleared
+          ? s.tr('Global timer cleared', 'تایمر سراسری حذف شد')
+          : s.tr(
+              'Global timer active: ${JalaliDate.formatEpochMs(res.startEpochMs, fa: s.isFa)}',
+              'تایمر سراسری فعال شد: ${JalaliDate.formatEpochMs(res.startEpochMs, fa: true)}',
+            ),
+    );
+  }
+
+  Future<void> _showItemTimerDialog(HubStrings s, HubDownloadTask task) async {
+    final res = await showJalaliDownloadTimerSheet(
+      context,
+      title: s.tr('File Timer', 'تایمر اختصاصی فایل'),
+      subtitle: task.title,
+      initialStartMs: task.scheduledStartMs,
+      initialStopMs: task.scheduledStopMs,
+      canExactAlarms: _canExactAlarms,
+    );
+    if (res == null || !mounted) return;
+    await AppHubPlatformChannel.setDownloadItemSchedule(
+      id: task.id,
+      startMs: res.cleared ? 0 : res.startEpochMs,
+      stopMs: res.cleared ? 0 : res.stopEpochMs,
+    );
+    await _refresh(silent: true);
+    if (!mounted) return;
+    _showMessage(
+      res.cleared
+          ? s.tr('File timer cleared', 'تایمر فایل حذف شد')
+          : s.tr(
+              'Timer set for ${task.title}',
+              'تایمر برای «${task.title}» تنظیم شد',
+            ),
+    );
   }
 
   Future<void> _pasteUrl() async {
@@ -704,13 +623,27 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         _ => true,
       };
     }).toList();
-    if (_sortMode == 'size') {
+    if (_sortMode == 'priority') {
+      filtered.sort((a, b) {
+        final cmp = a.sortOrder.compareTo(b.sortOrder);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    } else if (_sortMode == 'newest') {
+      filtered.sort((a, b) => b.id.compareTo(a.id));
+    } else if (_sortMode == 'size') {
       filtered.sort((a, b) => b.totalBytes.compareTo(a.totalBytes));
     } else if (_sortMode == 'name') {
       filtered.sort(
         (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
       );
     }
+
+    final canDragReorder =
+        _sortMode == 'priority' &&
+        _queueFilter == 'all' &&
+        _categoryFilter == 'all' &&
+        _searchQuery.trim().isEmpty &&
+        !_multiSelect;
 
     return Scaffold(
       body: IceDragonBackdrop(
@@ -884,6 +817,153 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                             const SizedBox(height: 10),
                             if (filtered.isEmpty)
                               _EmptyDownloads(s: s, dark: dark)
+                            else if (canDragReorder)
+                              ReorderableListView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                buildDefaultDragHandles: false,
+                                itemCount: filtered.length,
+                                proxyDecorator: (child, index, animation) {
+                                  return AnimatedBuilder(
+                                    animation: animation,
+                                    builder: (ctx, c) => Transform.scale(
+                                      scale: 1.0 + (animation.value * 0.03),
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        elevation: 10 * animation.value,
+                                        borderRadius: BorderRadius.circular(18),
+                                        child: c,
+                                      ),
+                                    ),
+                                    child: child,
+                                  );
+                                },
+                                onReorder: (oldIndex, newIndex) async {
+                                  if (newIndex > oldIndex) newIndex--;
+                                  final reordered = List<HubDownloadTask>.from(
+                                    filtered,
+                                  );
+                                  final moved = reordered.removeAt(oldIndex);
+                                  reordered.insert(newIndex, moved);
+                                  setState(() {
+                                    _tasks = [
+                                      for (var i = 0; i < reordered.length; i++)
+                                        HubDownloadTask(
+                                          id: reordered[i].id,
+                                          url: reordered[i].url,
+                                          title: reordered[i].title,
+                                          status: reordered[i].status,
+                                          totalBytes: reordered[i].totalBytes,
+                                          downloadedBytes:
+                                              reordered[i].downloadedBytes,
+                                          reason: reordered[i].reason,
+                                          reasonText: reordered[i].reasonText,
+                                          supportsRanges:
+                                              reordered[i].supportsRanges,
+                                          connections: reordered[i].connections,
+                                          category: reordered[i].category,
+                                          speedBps: reordered[i].speedBps,
+                                          localUri: reordered[i].localUri,
+                                          discoveredLinks:
+                                              reordered[i].discoveredLinks,
+                                          sortOrder: i,
+                                          scheduledStartMs:
+                                              reordered[i].scheduledStartMs,
+                                          scheduledStopMs:
+                                              reordered[i].scheduledStopMs,
+                                        ),
+                                    ];
+                                  });
+                                  await AppHubPlatformChannel.reorderDownloads(
+                                    reordered.map((e) => e.id).toList(),
+                                  );
+                                },
+                                itemBuilder: (ctx, index) {
+                                  final task = filtered[index];
+                                  return Padding(
+                                    key: ValueKey<int>(task.id),
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: _DownloadTile(
+                                      task: task,
+                                      s: s,
+                                      dark: dark,
+                                      dragIndex: index,
+                                      multiSelect: _multiSelect,
+                                      selected: _selectedIds.contains(task.id),
+                                      onToggleSelect: () => setState(() {
+                                        if (_selectedIds.contains(task.id)) {
+                                          _selectedIds.remove(task.id);
+                                        } else {
+                                          _selectedIds.add(task.id);
+                                        }
+                                      }),
+                                      speedBytesPerSecond:
+                                          _speeds[task.id] ?? 0,
+                                      formatBytes: _formatBytes,
+                                      catLabel: _catLabel(s, task.category),
+                                      etaText: _etaText(task),
+                                      statusText: _statusText(s, task),
+                                      onSetTimer: () =>
+                                          _showItemTimerDialog(s, task),
+                                      onPause: () async {
+                                        await AppHubPlatformChannel.pauseDownload(
+                                          task.id,
+                                        );
+                                        await _refresh(silent: true);
+                                      },
+                                      onResume: () async {
+                                        await AppHubPlatformChannel.resumeDownload(
+                                          task.id,
+                                        );
+                                        await _refresh(silent: true);
+                                      },
+                                      onRename: () => _promptRenameTask(task),
+                                      onChangeCategory: () =>
+                                          _promptCategoryForTasks([task.id]),
+                                      onFallbackSystem: () async {
+                                        await AppHubPlatformChannel.enqueueDownloadSystem(
+                                          task.url,
+                                          title: task.title,
+                                        );
+                                        _showMessage(stringsQueued(s));
+                                        await _refresh(silent: true);
+                                      },
+                                      onDownloadExtractedLink: (link) =>
+                                          _startDownload(
+                                            urlOverride: link.url,
+                                            titleOverride: link.title,
+                                          ),
+                                      onForgetListOnly: () async {
+                                        await AppHubPlatformChannel.forgetDownload(
+                                          task.id,
+                                        );
+                                        await _refresh(silent: true);
+                                      },
+                                      onDeleteFromStorage: () async {
+                                        await AppHubPlatformChannel.deleteDownloadAndFile(
+                                          task.id,
+                                        );
+                                        _showMessage(
+                                          s.tr(
+                                            'Deleted file & partial data from storage',
+                                            'فایل و بخش‌های ناقص به‌طور کامل از حافظه پاک شد',
+                                          ),
+                                        );
+                                        await _refresh(silent: true);
+                                      },
+                                      onOpen: () async {
+                                        final opened =
+                                            await AppHubPlatformChannel.openDownload(
+                                              task.id,
+                                            );
+                                        if (!opened && mounted) {
+                                          _showMessage(s.downloadOpenFailed);
+                                        }
+                                      },
+                                    ),
+                                  );
+                                },
+                              )
                             else
                               for (final task in filtered) ...[
                                 _DownloadTile(
@@ -904,6 +984,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                                   catLabel: _catLabel(s, task.category),
                                   etaText: _etaText(task),
                                   statusText: _statusText(s, task),
+                                  onSetTimer: () =>
+                                      _showItemTimerDialog(s, task),
                                   onPause: () async {
                                     await AppHubPlatformChannel.pauseDownload(
                                       task.id,
@@ -1094,7 +1176,62 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                selected: _startImmediately,
+                label: Text(
+                  _startImmediately
+                      ? s.tr('Start Immediately', 'شروع فوری')
+                      : s.tr('Add Only (Manual)', 'فقط افزودن به صف (دستی)'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                avatar: Icon(
+                  _startImmediately
+                      ? Icons.flash_on_rounded
+                      : Icons.pause_circle_outline_rounded,
+                  size: 16,
+                ),
+                onSelected: (v) => setState(() => _startImmediately = v),
+              ),
+              ActionChip(
+                avatar: Icon(
+                  Icons.schedule_rounded,
+                  size: 16,
+                  color: _draftStartMs > 0 ? DarkGlassPalette.cyan : null,
+                ),
+                label: Text(
+                  _draftStartMs > 0
+                      ? JalaliDate.formatEpochMs(_draftStartMs, fa: s.isFa)
+                      : s.tr('Set Timer', 'تنظیم تایمر'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+                onPressed: () async {
+                  final res = await showJalaliDownloadTimerSheet(
+                    context,
+                    title: s.tr('Timer for New Link', 'تایمر برای لینک جدید'),
+                    subtitle: _nameController.text.trim().isNotEmpty
+                        ? _nameController.text.trim()
+                        : _urlController.text.trim(),
+                    initialStartMs: _draftStartMs,
+                    initialStopMs: _draftStopMs,
+                    canExactAlarms: _canExactAlarms,
+                  );
+                  if (res == null || !mounted) return;
+                  setState(() {
+                    _draftStartMs = res.cleared ? 0 : res.startEpochMs;
+                    _draftStopMs = res.cleared ? 0 : res.stopEpochMs;
+                    if (_draftStartMs > 0) _startImmediately = false;
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _adding ? null : () => _startDownload(),
             icon: _adding
@@ -1102,8 +1239,20 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.download_rounded),
-            label: Text(s.downloadStart),
+                : Icon(
+                    _draftStartMs > 0
+                        ? Icons.schedule_send_rounded
+                        : (_startImmediately
+                              ? Icons.download_rounded
+                              : Icons.playlist_add_rounded),
+                  ),
+            label: Text(
+              _draftStartMs > 0
+                  ? s.tr('Add with Timer', 'افزودن با تایمر')
+                  : (_startImmediately
+                        ? s.downloadStart
+                        : s.tr('Add to Queue', 'افزودن به صف دانلود')),
+            ),
           ),
         ],
       ),
@@ -1170,11 +1319,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                tooltip: s.tr('Scheduler', 'زمان‌بندی'),
+                tooltip: s.tr('Global Timer', 'تایمر صف دانلود'),
                 onPressed: () => _showSchedulerDialog(s),
                 icon: Icon(
                   Icons.schedule_rounded,
-                  color: _scheduleStart != null ? DarkGlassPalette.cyan : null,
+                  color: (_httpGlobalStartMs > 0 || _httpGlobalStopMs > 0)
+                      ? DarkGlassPalette.cyan
+                      : null,
                 ),
               ),
               IconButton(
@@ -1233,6 +1384,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 onSelected: (v) => setState(() => _sortMode = v),
                 itemBuilder: (ctx) => [
                   PopupMenuItem(
+                    value: 'priority',
+                    child: Text(s.tr('Priority (Drag)', 'اولویت (دستی)')),
+                  ),
+                  PopupMenuItem(
                     value: 'newest',
                     child: Text(s.tr('Newest', 'جدیدترین')),
                   ),
@@ -1248,7 +1403,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 child: Chip(
                   avatar: const Icon(Icons.sort_rounded, size: 16),
                   label: Text(
-                    _sortMode == 'size'
+                    _sortMode == 'priority'
+                        ? s.tr('Priority', 'اولویت')
+                        : _sortMode == 'size'
                         ? s.tr('Size', 'حجم')
                         : _sortMode == 'name'
                         ? s.tr('Name', 'نام')
@@ -1510,11 +1667,14 @@ class _DownloadTile extends StatelessWidget {
     required this.onForgetListOnly,
     required this.onDeleteFromStorage,
     required this.onOpen,
+    required this.onSetTimer,
+    this.dragIndex,
   });
 
   final HubDownloadTask task;
   final HubStrings s;
   final bool dark;
+  final int? dragIndex;
   final bool multiSelect;
   final bool selected;
   final VoidCallback onToggleSelect;
@@ -1532,6 +1692,7 @@ class _DownloadTile extends StatelessWidget {
   final VoidCallback onForgetListOnly;
   final VoidCallback onDeleteFromStorage;
   final VoidCallback onOpen;
+  final VoidCallback onSetTimer;
 
   @override
   Widget build(BuildContext context) {
@@ -1562,6 +1723,18 @@ class _DownloadTile extends StatelessWidget {
           children: [
             Row(
               children: [
+                if (dragIndex != null)
+                  ReorderableDragStartListener(
+                    index: dragIndex!,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: Icon(
+                        Icons.drag_indicator_rounded,
+                        size: 20,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 if (multiSelect)
                   Checkbox(
                     value: selected,
@@ -1624,11 +1797,45 @@ class _DownloadTile extends StatelessWidget {
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
+                          if (task.hasSchedule)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: DarkGlassPalette.cyan.withValues(
+                                  alpha: 0.16,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                task.scheduledStartMs > 0
+                                    ? '⏱ ${JalaliDate.formatEpochMs(task.scheduledStartMs, fa: s.isFa)}'
+                                    : '⏹ ${JalaliDate.formatEpochMs(task.scheduledStopMs, fa: s.isFa)}',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: DarkGlassPalette.cyan,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ],
                   ),
                 ),
+                if (!task.isComplete)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: s.tr('File Timer', 'تایمر فایل'),
+                    onPressed: onSetTimer,
+                    icon: Icon(
+                      Icons.schedule_rounded,
+                      size: 19,
+                      color: task.hasSchedule ? DarkGlassPalette.cyan : null,
+                    ),
+                  ),
                 PopupMenuButton<String>(
                   onSelected: (action) {
                     switch (action) {

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicLong
 class DownloadForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -42,7 +44,24 @@ class DownloadForegroundService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PAUSE_ALL || intent?.action == ACTION_RESUME_ALL) {
-            actionListener?.invoke(intent.action!!)
+            val act = intent.action!!
+            val listener = actionListener
+            if (listener != null) {
+                listener.invoke(act)
+            } else {
+                Thread {
+                    runCatching {
+                        val downloader = ChunkedDownloader.getInstance(applicationContext)
+                        val tg = TelegramTdManager.getInstance(applicationContext)
+                        if (act == ACTION_PAUSE_ALL) {
+                            downloader.pauseAll()
+                            tg.pauseAllTg()
+                        } else {
+                            downloader.resumeAll()
+                        }
+                    }
+                }.start()
+            }
             return START_STICKY
         }
 
@@ -71,15 +90,32 @@ class DownloadForegroundService : Service() {
 
     private fun acquireWakeLock() {
         val current = wakeLock
-        if (current != null && current.isHeld) return
-        runCatching {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK,
-                "Omnix::DownloadWakeLock",
-            ).apply {
-                setReferenceCounted(false)
-                acquire(6L * 60L * 60L * 1000L)
+        if (current == null || !current.isHeld) {
+            runCatching {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "Omnix::DownloadWakeLock",
+                ).apply {
+                    setReferenceCounted(false)
+                    acquire(6L * 60L * 60L * 1000L)
+                }
+            }
+        }
+        val curWifi = wifiLock
+        if (curWifi == null || !curWifi.isHeld) {
+            runCatching {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "Omnix::DownloadWifiLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
             }
         }
     }
@@ -89,6 +125,10 @@ class DownloadForegroundService : Service() {
             wakeLock?.let { if (it.isHeld) it.release() }
         }
         wakeLock = null
+        runCatching {
+            wifiLock?.let { if (it.isHeld) it.release() }
+        }
+        wifiLock = null
     }
 
     data class SourceProgress(

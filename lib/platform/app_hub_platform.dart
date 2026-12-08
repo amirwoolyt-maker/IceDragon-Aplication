@@ -46,6 +46,9 @@ class AppHubPlatformChannel {
     String title = '',
     int connections = 8,
     String category = '',
+    bool startImmediately = false,
+    int scheduledStartMs = 0,
+    int scheduledStopMs = 0,
   }) async {
     try {
       return await _channel.invokeMethod<int>('downloadEnqueue', {
@@ -53,6 +56,9 @@ class AppHubPlatformChannel {
         'title': title,
         'connections': connections,
         'category': category,
+        'startImmediately': startImmediately,
+        'scheduledStartMs': scheduledStartMs,
+        'scheduledStopMs': scheduledStopMs,
       });
     } on MissingPluginException {
       return null;
@@ -881,6 +887,143 @@ class AppHubPlatformChannel {
   static Future<bool> getDownloadWifiOnly() async {
     try {
       return await _channel.invokeMethod<bool>('getDownloadWifiOnly') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> reorderDownloads(List<int> orderedIds) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadReorder', {
+            'orderedIds': orderedIds,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> setDownloadItemSchedule({
+    required int id,
+    required int startMs,
+    required int stopMs,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadSetItemSchedule', {
+            'id': id,
+            'startMs': startMs,
+            'stopMs': stopMs,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> setDownloadGlobalSchedule({
+    required int startMs,
+    required int stopMs,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('downloadSetGlobalSchedule', {
+            'startMs': startMs,
+            'stopMs': stopMs,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgReorderFiles(List<int> orderedIds) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgReorderFiles', {
+            'orderedIds': orderedIds,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<int> tgPauseAll() async {
+    try {
+      return await _channel.invokeMethod<int>('tgPauseAll') ?? 0;
+    } on MissingPluginException {
+      return 0;
+    } on PlatformException {
+      return 0;
+    }
+  }
+
+  static Future<bool> tgSetItemSchedule({
+    required int fileId,
+    required String fileName,
+    required int startMs,
+    required int stopMs,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgSetItemSchedule', {
+            'fileId': fileId,
+            'fileName': fileName,
+            'startMs': startMs,
+            'stopMs': stopMs,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> tgSetGlobalSchedule({
+    required int startMs,
+    required int stopMs,
+    List<Map<String, Object>> files = const [],
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('tgSetGlobalSchedule', {
+            'startMs': startMs,
+            'stopMs': stopMs,
+            'files': files,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getSchedulesSnapshot() async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('getSchedulesSnapshot');
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
+  static Future<bool> openExactAlarmSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openExactAlarmSettings') ??
+          false;
     } on MissingPluginException {
       return false;
     } on PlatformException {

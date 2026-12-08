@@ -80,9 +80,11 @@ class TelegramTdManager(private val context: Context) {
     private val exportLock = Any()
     private val speedSamples = ConcurrentHashMap<Int, Pair<Long, Long>>()
     private val fileSpeedsBps = ConcurrentHashMap<Int, Long>()
+    private val fileOrderMap = ConcurrentHashMap<Int, Int>()
 
     init {
         loadExportedUris()
+        loadFileOrder()
     }
 
     init {
@@ -951,7 +953,15 @@ class TelegramTdManager(private val context: Context) {
                         fromId = history.messages.last().id
                     }
 
-                    allMsgs.mapNotNull { msg -> extractMediaItem(msg) }
+                    val extracted = allMsgs.mapNotNull { msg -> extractMediaItem(msg) }
+                    extracted.withIndex()
+                        .sortedWith(
+                            compareBy<IndexedValue<Map<String, Any?>>> {
+                                val fid = (it.value["fileId"] as? Int) ?: 0
+                                fileOrderMap[fid] ?: (1_000_000 + it.index)
+                            }.thenBy { it.index },
+                        )
+                        .map { it.value }
                 }
             }
         }.getOrElse {
@@ -960,7 +970,90 @@ class TelegramTdManager(private val context: Context) {
         }
     }
 
-    fun downloadFile(fileId: Int, fileName: String): Boolean {
+    fun reorderFiles(orderedFileIds: List<Int>): Boolean {
+        if (orderedFileIds.isEmpty()) return false
+        orderedFileIds.forEachIndexed { idx, fid ->
+            if (fid > 0) fileOrderMap[fid] = idx
+        }
+        synchronized(tgQueueLock) {
+            val sorted = queuedDownloadIds.sortedBy { fileOrderMap[it] ?: Int.MAX_VALUE }
+            queuedDownloadIds.clear()
+            queuedDownloadIds.addAll(sorted)
+        }
+        saveFileOrder()
+        return true
+    }
+
+    fun ensureReadyForBackground(timeoutMs: Long = 18_000L): Boolean {
+        if (client != null && authState == "ready") return true
+        if (client == null || authState == "uninitialized" || authState == "closed" || authState == "error") {
+            start(0, "")
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (client != null && authState == "ready") return true
+            runCatching { Thread.sleep(250L) }
+        }
+        return client != null && authState == "ready"
+    }
+
+    fun triggerScheduledFileStart(fileId: Int, fileName: String): Boolean {
+        if (!ensureReadyForBackground()) return false
+        return downloadFile(fileId, fileName, forceBypassLimit = true)
+    }
+
+    fun triggerGlobalScheduledStart(orderedFiles: List<Pair<Int, String>>): Int {
+        if (!ensureReadyForBackground()) return 0
+        val targets = if (orderedFiles.isNotEmpty()) {
+            orderedFiles
+        } else {
+            (listSavedFiles("bot") + listSavedFiles("saved"))
+                .filter { it["isCompleted"] != true }
+                .mapNotNull {
+                    val fid = (it["fileId"] as? Number)?.toInt() ?: 0
+                    if (fid > 0) fid to (it["name"]?.toString() ?: "") else null
+                }
+        }
+        var count = 0
+        for ((fid, fname) in targets) {
+            val existing = fileStates[fid]
+            if (existing?.local?.isDownloadingCompleted == true) continue
+            if (downloadFile(fid, fname, forceBypassLimit = false)) count++
+        }
+        return count
+    }
+
+    fun pauseAllTg(): Int {
+        val c = client ?: return 0
+        val toCancel = mutableListOf<Int>()
+        synchronized(tgQueueLock) {
+            toCancel.addAll(activeDownloadIds)
+            toCancel.addAll(queuedDownloadIds)
+            activeDownloadIds.clear()
+            queuedDownloadIds.clear()
+        }
+        for (fid in toCancel) {
+            fileSpeedsBps.remove(fid)
+            speedSamples.remove(fid)
+        }
+        if (toCancel.isNotEmpty()) {
+            scope.launch {
+                for (fid in toCancel) {
+                    runCatching { c.send(TdApi.CancelDownloadFile(fid, false)) }
+                }
+                syncForegroundService()
+            }
+        } else {
+            syncForegroundService()
+        }
+        return toCancel.size
+    }
+
+    fun downloadFile(
+        fileId: Int,
+        fileName: String,
+        forceBypassLimit: Boolean = false,
+    ): Boolean {
         val c = client ?: return false
         if (fileId <= 0) return false
         val currentState = fileStates[fileId]
@@ -978,7 +1071,7 @@ class TelegramTdManager(private val context: Context) {
         val shouldStartNow: Boolean
         synchronized(tgQueueLock) {
             if (activeDownloadIds.contains(fileId)) return true
-            if (activeDownloadIds.size < MAX_CONCURRENT_TG) {
+            if (forceBypassLimit || activeDownloadIds.size < MAX_CONCURRENT_TG) {
                 activeDownloadIds.add(fileId)
                 queuedDownloadIds.remove(fileId)
                 shouldStartNow = true
@@ -986,6 +1079,9 @@ class TelegramTdManager(private val context: Context) {
                 if (!queuedDownloadIds.contains(fileId)) {
                     queuedDownloadIds.addLast(fileId)
                 }
+                val sorted = queuedDownloadIds.sortedBy { fileOrderMap[it] ?: Int.MAX_VALUE }
+                queuedDownloadIds.clear()
+                queuedDownloadIds.addAll(sorted)
                 shouldStartNow = false
             }
         }
@@ -1207,6 +1303,7 @@ class TelegramTdManager(private val context: Context) {
             activeDownloadIds.remove(file.id)
             fileSpeedsBps.remove(file.id)
             speedSamples.remove(file.id)
+            DownloadScheduleManager.clearTgItemSchedule(context, file.id)
             synchronized(exportLock) {
                 if (!exportedUris.containsKey(file.id)) {
                     val name = requestedNames[file.id] ?: File(file.local.path).name
@@ -1311,6 +1408,7 @@ class TelegramTdManager(private val context: Context) {
             (activeDownloadIds.contains(liveFile.id) && !liveFile.local.isDownloadingCompleted)
         val isQueuedNow = !isDownloadingNow && !liveFile.local.isDownloadingCompleted &&
             synchronized(tgQueueLock) { queuedDownloadIds.contains(liveFile.id) }
+        val (schedStartMs, schedStopMs) = DownloadScheduleManager.getTgItemSchedule(context, liveFile.id)
         return mapOf(
             "messageId" to msg.id,
             "fileId" to liveFile.id,
@@ -1326,6 +1424,9 @@ class TelegramTdManager(private val context: Context) {
             "localPath" to liveFile.local.path,
             "localUri" to (exportedUris[liveFile.id] ?: ""),
             "dateSec" to msg.date.toLong(),
+            "scheduledStartMs" to schedStartMs,
+            "scheduledStopMs" to schedStopMs,
+            "sortOrder" to (fileOrderMap[liveFile.id] ?: Int.MAX_VALUE),
         )
     }
 
@@ -1362,7 +1463,32 @@ class TelegramTdManager(private val context: Context) {
         prefs.edit().putString(KEY_EXPORTED_URIS_JSON, obj.toString()).apply()
     }
 
+    private fun loadFileOrder() {
+        val raw = prefs.getString(KEY_FILE_ORDER_JSON, null) ?: return
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        obj.keys().forEach { k ->
+            val id = k.toIntOrNull()
+            if (id != null) {
+                fileOrderMap[id] = obj.optInt(k, Int.MAX_VALUE)
+            }
+        }
+    }
+
+    private fun saveFileOrder() {
+        val obj = JSONObject()
+        fileOrderMap.forEach { (k, v) -> obj.put(k.toString(), v) }
+        prefs.edit().putString(KEY_FILE_ORDER_JSON, obj.toString()).apply()
+    }
+
     companion object {
+        @Volatile
+        private var instance: TelegramTdManager? = null
+
+        fun getInstance(context: Context): TelegramTdManager =
+            instance ?: synchronized(this) {
+                instance ?: TelegramTdManager(context.applicationContext).also { instance = it }
+            }
+
         private const val PREFS_NAME = "icedragon_tdlib_prefs"
         private const val KEY_API_ID = "api_id"
         private const val KEY_API_HASH = "api_hash"
@@ -1375,6 +1501,7 @@ class TelegramTdManager(private val context: Context) {
         private const val KEY_PROXIES_JSON = "proxies_json"
         private const val KEY_PROXY_CHANNEL = "proxy_channel"
         private const val KEY_EXPORTED_URIS_JSON = "exported_uris_json"
+        private const val KEY_FILE_ORDER_JSON = "file_order_json"
         private const val BOT_USERNAME = "Omnixapp_bot"
         private const val MAX_CONCURRENT_TG = 3
     }
