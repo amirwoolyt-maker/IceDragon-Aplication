@@ -224,10 +224,12 @@ class ChunkedDownloader(private val context: Context) {
         return id
     }
 
-    fun list(): List<Map<String, Any?>> =
-        tasks.values
+    fun list(): List<Map<String, Any?>> {
+        DownloadScheduleManager.processDueSchedulesIfDue(context)
+        return tasks.values
             .sortedWith(compareBy<TaskState> { it.sortOrder }.thenBy { it.id })
             .map { it.toMap() }
+    }
 
     fun reorderTasks(orderedIds: List<Long>): Boolean {
         if (orderedIds.isEmpty()) return false

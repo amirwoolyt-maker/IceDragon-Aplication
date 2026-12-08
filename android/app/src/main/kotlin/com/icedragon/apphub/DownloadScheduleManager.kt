@@ -200,6 +200,16 @@ object DownloadScheduleManager {
         }
     }
 
+    @Volatile
+    private var nextKnownDueMs: Long = Long.MAX_VALUE
+
+    fun processDueSchedulesIfDue(context: Context) {
+        val now = System.currentTimeMillis()
+        if (nextKnownDueMs <= now) {
+            processDueSchedules(context)
+        }
+    }
+
     fun getSnapshot(context: Context): Map<String, Any?> {
         val appCtx = context.applicationContext
         synchronized(lock) {
@@ -444,6 +454,7 @@ object DownloadScheduleManager {
 
         pendingInMemoryFuture?.cancel(false)
         pendingInMemoryFuture = null
+        nextKnownDueMs = nextMs
 
         val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(appCtx, DownloadAlarmReceiver::class.java).apply {

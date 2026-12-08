@@ -770,12 +770,23 @@ class _TelegramTdPanelState extends State<TelegramTdPanel> {
   Future<void> _pollTick() async {
     if (!mounted || _busy) return;
     final hasActive = _files.any((f) => f['isDownloading'] == true);
+    final hasPendingTimer =
+        _tgGlobalStartMs > 0 ||
+        _tgGlobalStopMs > 0 ||
+        _files.any(
+          (f) =>
+              ((f['scheduledStartMs'] as num?)?.toInt() ?? 0) > 0 ||
+              ((f['scheduledStopMs'] as num?)?.toInt() ?? 0) > 0,
+        );
     final boostActive =
         _pollBoostUntil != null && DateTime.now().isBefore(_pollBoostUntil!);
-    if (_authState == 'ready' && !hasActive && !boostActive) {
+    if (_authState == 'ready' && !hasActive && !boostActive && !hasPendingTimer) {
       return;
     }
-    await _refreshState(refreshFiles: hasActive || boostActive);
+    await _refreshState(refreshFiles: hasActive || boostActive || hasPendingTimer);
+    if (hasPendingTimer) {
+      await _loadTgScheduleSnapshot();
+    }
   }
 
   void _updateSpeeds(List<Map<Object?, Object?>> list) {

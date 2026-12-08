@@ -15,6 +15,30 @@ const bool kMyketEdition = bool.fromEnvironment(
   defaultValue: false,
 );
 
+List<String> extractBatchDownloadUrls(String text) {
+  final separated = text
+      .replaceAllMapped(
+        RegExp(r'(?<=[^\s=?&])(?=https?://)', caseSensitive: false),
+        (_) => '\n',
+      )
+      .replaceAll('،', '\n')
+      .replaceAll(',', '\n')
+      .replaceAll(';', '\n');
+  final matches = RegExp(
+    r'https?://[^\s<>"\x27()\[\]]+',
+    caseSensitive: false,
+  ).allMatches(separated);
+  final seen = <String>{};
+  final out = <String>[];
+  for (final m in matches) {
+    final cleaned = m.group(0)!.replaceAll(RegExp(r'[.,;]+$'), '');
+    if (cleaned.isNotEmpty && seen.add(cleaned)) {
+      out.add(cleaned);
+    }
+  }
+  return out;
+}
+
 /// ABDM / IDM / TDownloader inspired Download Manager with two separated views:
 /// 0) Direct Multi-Connection HTTP(S) Download Manager (1x..16x threads, categories,
 ///    rename, Start All / Pause All, multi-select batch, partial/full storage cleanup,
@@ -65,6 +89,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   int _httpGlobalStartMs = 0;
   int _httpGlobalStopMs = 0;
   bool _canExactAlarms = true;
+  bool _batchStartImmediately = false;
 
   static const _presetCategories = [
     'apk',
@@ -82,7 +107,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     unawaited(_refresh(silent: true));
     unawaited(_loadDownloaderPrefs());
     _poller = Timer.periodic(const Duration(milliseconds: 1400), (_) {
-      if (_tasks.any((t) => t.isActive)) {
+      final hasPendingTimer =
+          _httpGlobalStartMs > 0 ||
+          _httpGlobalStopMs > 0 ||
+          _tasks.any((t) => t.hasSchedule);
+      if (_tasks.any((t) => t.isActive) || hasPendingTimer) {
         unawaited(_refresh(silent: true));
       }
     });
@@ -108,7 +137,17 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final trimmed = text?.trim() ?? '';
     if (trimmed.isEmpty || trimmed == _lastSharedText) return;
     _lastSharedText = trimmed;
-    _urlController.text = _extractFirstUrl(trimmed) ?? trimmed;
+    final urls = extractBatchDownloadUrls(trimmed);
+    if (urls.length >= 2) {
+      _urlController.text = trimmed;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_showBatchLinksDialog(HubStrings.of(context), urls));
+        }
+      });
+    } else {
+      _urlController.text = _extractFirstUrl(trimmed) ?? trimmed;
+    }
     widget.onSharedTextConsumed?.call();
   }
 
@@ -152,7 +191,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       return;
     }
     if (urlOverride == null) {
-      final multiUrls = _extractAllUrls(raw);
+      final multiUrls = extractAllUrls(raw);
       if (multiUrls.length >= 2) {
         await _showBatchLinksDialog(strings, multiUrls);
         return;
@@ -358,7 +397,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty || !mounted) return;
-    final urls = _extractAllUrls(text);
+    final urls = extractAllUrls(text);
     if (urls.length >= 2) {
       _urlController.text = text;
       await _showBatchLinksDialog(HubStrings.of(context), urls);
@@ -451,13 +490,25 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 onPressed: () => Navigator.of(ctx).pop(false),
                 child: Text(s.tr('No', 'خیر')),
               ),
-              FilledButton.icon(
+              OutlinedButton.icon(
                 onPressed: count == 0
                     ? null
                     : () => Navigator.of(ctx).pop(true),
+                icon: const Icon(Icons.playlist_add_rounded, size: 17),
+                label: Text(
+                  s.tr('Add ($count)', 'افزودن به صف ($count)'),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: count == 0
+                    ? null
+                    : () {
+                        _batchStartImmediately = true;
+                        Navigator.of(ctx).pop(true);
+                      },
                 icon: const Icon(Icons.download_rounded, size: 17),
                 label: Text(
-                  s.tr('Yes, Download ($count)', 'بله، دانلود ($count)'),
+                  s.tr('Download Now ($count)', 'شروع دانلود ($count)'),
                 ),
               ),
             ],
@@ -465,6 +516,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         },
       ),
     );
+    final startNow = _batchStartImmediately;
+    _batchStartImmediately = false;
     if (confirmed != true || !mounted) return;
     setState(() => _adding = true);
     var added = 0;
@@ -473,6 +526,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       final id = await AppHubPlatformChannel.enqueueDownload(
         urls[i],
         category: _selectedNewCategory,
+        startImmediately: startNow,
       );
       if (id != null) added++;
     }
@@ -1107,7 +1161,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           const SizedBox(height: 12),
           TextField(
             controller: _urlController,
-            keyboardType: TextInputType.url,
+            keyboardType: TextInputType.multiline,
+            minLines: 1,
+            maxLines: 4,
             decoration: InputDecoration(
               labelText: s.downloadUrlLabel,
               hintText: 'https://example.com/app.apk',
@@ -1541,21 +1597,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     return '${minutes}m ${secs}s';
   }
 
-  static List<String> _extractAllUrls(String text) {
-    final matches = RegExp(
-      r'https?://[^\s<>"\x27()\[\]]+',
-      caseSensitive: false,
-    ).allMatches(text);
-    final seen = <String>{};
-    final out = <String>[];
-    for (final m in matches) {
-      final cleaned = m.group(0)!.replaceAll(RegExp(r'[.,;]+$'), '');
-      if (cleaned.isNotEmpty && seen.add(cleaned)) {
-        out.add(cleaned);
-      }
-    }
-    return out;
-  }
+  static List<String> extractAllUrls(String text) =>
+      extractBatchDownloadUrls(text);
 
   static String? _extractFirstUrl(String text) {
     final match = RegExp(

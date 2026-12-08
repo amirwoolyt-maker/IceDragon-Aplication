@@ -59,6 +59,13 @@ class MainActivity : FlutterActivity() {
         runCatching { DownloadScheduleManager.armNextAlarm(applicationContext) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        worker.execute {
+            runCatching { DownloadScheduleManager.processDueSchedules(applicationContext) }
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

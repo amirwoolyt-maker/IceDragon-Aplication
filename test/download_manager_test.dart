@@ -53,6 +53,19 @@ void main() {
     final nowruz2026 = JalaliDate.fromDateTime(DateTime(2026, 3, 21, 12));
     expect(nowruz2026, const JalaliDate(1405, 1, 1));
     expect(nowruz2026.addDays(1), const JalaliDate(1405, 1, 2));
+    expect(nowruz2026.toDateTime(hour: 5, minute: 30), DateTime(2026, 3, 21, 5, 30));
     expect(const JalaliDate(1405, 1, 1).compareTo(const JalaliDate(1405, 1, 2)), lessThan(0));
+  });
+
+  test('extractBatchDownloadUrls splits newline, comma, and concatenated URLs cleanly', () {
+    final urls = extractBatchDownloadUrls(
+      'https://a.com/1.apkhttps://b.com/2.zip,https://c.com/3.mp4\nhttps://d.com/4.pdf',
+    );
+    expect(urls, [
+      'https://a.com/1.apk',
+      'https://b.com/2.zip',
+      'https://c.com/3.mp4',
+      'https://d.com/4.pdf',
+    ]);
   });
 }
