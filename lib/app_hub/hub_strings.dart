@@ -177,7 +177,7 @@ class HubStrings {
   String get downloadCompleted => tr('Completed', 'تکمیل‌شده');
   String get downloadPending => tr('Waiting', 'در انتظار');
   String get downloadRunning => tr('Downloading', 'در حال دانلود');
-  String get downloadPaused => tr('Paused by Android', 'مکث‌شده توسط اندروید');
+  String get downloadPaused => tr('Paused', 'آماده / متوقف');
   String get downloadFailed => tr('Failed', 'ناموفق');
   String get downloadCancel => tr('Cancel download', 'لغو دانلود');
   String get downloadRetry => tr('Retry', 'تلاش دوباره');

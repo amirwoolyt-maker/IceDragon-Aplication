@@ -155,6 +155,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     if (!silent && mounted) setState(() => _loading = true);
     try {
       final raw = await AppHubPlatformChannel.listDownloads();
+      final snap = await AppHubPlatformChannel.getSchedulesSnapshot();
       if (!mounted) return;
 
       final now = DateTime.now();
@@ -176,6 +177,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       }
       setState(() {
         _tasks = items;
+        _httpGlobalStartMs = (snap['httpGlobalStartMs'] as num?)?.toInt() ?? 0;
+        _httpGlobalStopMs = (snap['httpGlobalStopMs'] as num?)?.toInt() ?? 0;
+        _canExactAlarms = snap['canExactAlarms'] != false;
         _loading = false;
       });
     } finally {
@@ -810,6 +814,54 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                               activeCount,
                               completedCount,
                             ),
+                            if (_httpGlobalStartMs > 0 || _httpGlobalStopMs > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: GlassCard(
+                                  dark: dark,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.schedule_rounded,
+                                        color: DarkGlassPalette.cyan,
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _httpGlobalStartMs > 0
+                                              ? s.tr(
+                                                  'Global timer: ${JalaliDate.formatEpochMs(_httpGlobalStartMs, fa: false)}',
+                                                  'تایمر فعال صف: ${JalaliDate.formatEpochMs(_httpGlobalStartMs, fa: true)}',
+                                                )
+                                              : s.tr(
+                                                  'Auto-stop timer: ${JalaliDate.formatEpochMs(_httpGlobalStopMs, fa: false)}',
+                                                  'تایمر توقف خودکار: ${JalaliDate.formatEpochMs(_httpGlobalStopMs, fa: true)}',
+                                                ),
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () async {
+                                          await AppHubPlatformChannel.setDownloadGlobalSchedule(
+                                            startMs: 0,
+                                            stopMs: 0,
+                                          );
+                                          await _refresh(silent: true);
+                                        },
+                                        child: Text(s.tr('Clear', 'لغو')),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             if (_tasks.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               SizedBox(
@@ -1954,7 +2006,9 @@ class _DownloadTile extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: LinearProgressIndicator(
-                value: task.isComplete ? 1.0 : task.progress,
+                value: task.isComplete
+                    ? 1.0
+                    : (task.progress ?? (task.isActive ? null : 0.0)),
                 minHeight: 7,
                 backgroundColor: Colors.white12,
                 color: accent,

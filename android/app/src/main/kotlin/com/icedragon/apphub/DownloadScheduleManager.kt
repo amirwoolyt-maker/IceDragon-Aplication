@@ -469,11 +469,19 @@ object DownloadScheduleManager {
 
         if (nextMs == Long.MAX_VALUE) {
             runCatching { am.cancel(pi) }
+            DownloadForegroundService.updateSource(appCtx, "timer", 0)
             return
         }
 
         val delayMs = (nextMs - now).coerceAtLeast(500L)
-        if (delayMs <= 6L * 3600_000L) {
+        if (delayMs <= 24L * 3600_000L) {
+            DownloadForegroundService.updateSource(
+                appCtx,
+                "timer",
+                1,
+                "تایمر دانلود فعال است",
+                -1,
+            )
             pendingInMemoryFuture = runCatching {
                 inMemoryTimer.schedule(
                     { runCatching { processDueSchedules(appCtx) } },
@@ -481,6 +489,8 @@ object DownloadScheduleManager {
                     TimeUnit.MILLISECONDS,
                 )
             }.getOrNull()
+        } else {
+            DownloadForegroundService.updateSource(appCtx, "timer", 0)
         }
 
         runCatching {
